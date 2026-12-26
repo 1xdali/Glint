@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import ImageIO
 import Testing
 @testable import Glint
 
@@ -138,4 +140,109 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     let text = try await TextRecognition.read(cg)
     #expect(text.contains("你好世界"))
     #expect(text.lowercased().contains("capture streets and skies"))
+}
+
+@Test @MainActor func everyMarkupToolChangesExportPixels() throws {
+    let bounds = CGRect(x: 0, y: 0, width: 160, height: 144)
+    let image = bitmap(width: 320, height: 288)
+    let source = ScreenFrame(rect: bounds, image: image)
+    let base = try #require(RowSignature(image))
+    for tool in MarkTool.allCases {
+        let mark = Mark(tool: tool, points: [CGPoint(x: 15, y: 31), CGPoint(x: 136, y: 101)],
+                        color: tool.defaultColor, width: 6, label: tool == .number ? "1" : "Glint")
+        let result = try #require(CaptureRenderer.render(selection: bounds, screens: [source], marks: [mark]))
+        #expect(result.width == 320)
+        #expect(result.height == 288)
+        #expect(RowSignature(result)?.values != base.values, "Missing export pixels for \(tool.title)")
+    }
+}
+
+@Test func regionDraftStaysClippedAndUndoRemovesTheFinishedMark() throws {
+    let rect = CGRect(x: 0, y: 0, width: 160, height: 144)
+    let session = CaptureSession(screens: [ScreenFrame(rect: rect, image: bitmap(width: 160, height: 144))],
+                                 pointer: CGPoint(x: 20, y: 30))
+    session.begin(at: CGPoint(x: 10, y: 10), clicks: 1)
+    session.end(at: CGPoint(x: 140, y: 124))
+    #expect(session.editing)
+    session.use(.arrow)
+    session.begin(at: CGPoint(x: 44, y: 42), clicks: 1)
+    session.end(at: CGPoint(x: 150, y: 135))
+    #expect(session.marks.first?.points.last == CGPoint(x: 140, y: 124))
+    session.undo()
+    #expect(session.marks.isEmpty)
+    #expect(session.validSelection != nil)
+}
+
+@Test @MainActor func generatedVideoJoinsTrimsAndExportsMP4AndGIF() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let input = folder.appendingPathComponent("synthetic.mp4")
+    try await Preview.syntheticMovie(input)
+    let joined = try await MovieExport.joined([input, input])
+    let duration = try await joined.load(.duration).seconds
+    #expect(abs(duration - 6) < 0.2)
+    let mp4 = folder.appendingPathComponent("trim.mp4")
+    try await MovieExport.write(joined, from: 0.5, to: 1.5, as: .mp4, at: mp4)
+    let trimmed = try await AVURLAsset(url: mp4).load(.duration).seconds
+    #expect(abs(trimmed - 1.0) < 0.15)
+    let gif = folder.appendingPathComponent("trim.gif")
+    try await MovieExport.write(joined, from: 0.5, to: 1.5, as: .gif, at: gif)
+    let frames = try #require(CGImageSourceCreateWithURL(gif as CFURL, nil))
+    #expect(CGImageSourceGetCount(frames) == 12)
+}
+
+@Test @MainActor func nativeMenuUsesTheRegisteredShortcutAndSystemItems() {
+    let menu = CaptureMenu()
+    menu.apply(ShortcutAction.capture.defaultKey, conflicted: false)
+    #expect(menu.menu.items.count == 4)
+    #expect(menu.menu.items[0].keyEquivalent == "a")
+    #expect(menu.menu.items[0].keyEquivalentModifierMask == [.command, .shift])
+    #expect(menu.menu.items[1].isSeparatorItem)
+    #expect(menu.menu.items[2].keyEquivalent == ",")
+    #expect(menu.menu.items[3].keyEquivalent == "q")
+    menu.apply(ShortcutAction.capture.defaultKey, conflicted: true)
+    #expect(menu.menu.items[0].isEnabled)
+    #expect(menu.menu.items[0].keyEquivalent.isEmpty)
+}
+
+@Test func opaqueCoverageSurvivesALaterMosaic() throws {
+    let rect = CGRect(x: 0, y: 0, width: 160, height: 144)
+    let source = ScreenFrame(rect: rect, image: bitmap(width: 160, height: 144))
+    let points = [CGPoint(x: 25, y: 20), CGPoint(x: 110, y: 105)]
+    let cover = Mark(tool: .cover, points: points, color: .black, width: 3)
+    let mosaic = Mark(tool: .mosaic, points: points, color: .white, width: 3)
+    let covered = try #require(CaptureRenderer.render(selection: rect, screens: [source], marks: [cover]))
+    let coveredAgain = try #require(CaptureRenderer.render(selection: rect, screens: [source], marks: [cover, mosaic]))
+    #expect(CaptureRenderer.png(covered) == CaptureRenderer.png(coveredAgain))
+}
+
+@Test func inaccessibleDestinationLeavesSourceAndReportsFailure() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let source = folder.appendingPathComponent("clip.mp4")
+    try Data([7, 8, 9]).write(to: source)
+    #expect(throws: (any Error).self) {
+        try PNGFiles.save(file: source, in: folder.appendingPathComponent("absent"), stem: "Glint", extension: "mp4")
+    }
+    #expect(try Data(contentsOf: source) == Data([7, 8, 9]))
+}
+
+@Test func pointerCanTransferScreensBeforeSelectionButDoesNotStealAnEditedRegion() {
+    let image = bitmap(width: 160, height: 144)
+    let screens = [
+        ScreenFrame(rect: CGRect(x: 0, y: 0, width: 160, height: 144), image: image),
+        ScreenFrame(rect: CGRect(x: -160, y: -96, width: 160, height: 144), image: image)
+    ]
+    let session = CaptureSession(screens: screens, pointer: CGPoint(x: 40, y: 30))
+    #expect(session.toolbarScreen == 0)
+    session.transferPointer(CGPoint(x: -50, y: 30))
+    #expect(session.toolbarScreen == 1)
+    session.begin(at: CGPoint(x: -60, y: 0), clicks: 1)
+    session.end(at: CGPoint(x: 60, y: 40))
+    #expect(session.outputRect == CGRect(x: -60, y: 0, width: 120, height: 40))
+    #expect(session.toolbarScreen == 0)
+    session.transferPointer(CGPoint(x: -40, y: 36))
+    #expect(session.toolbarScreen == 0)
 }

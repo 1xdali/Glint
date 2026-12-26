@@ -1,8 +1,9 @@
 import AppKit
+import AVFoundation
 
 @MainActor
 enum Preview {
-    static func render(to directory: URL) throws {
+    static func render(to directory: URL) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let screen = CGRect(x: 0, y: 0, width: 1080, height: 650)
         let backdrop = sample(size: screen.size)
@@ -15,9 +16,11 @@ enum Preview {
         defer { fixture.removePersistentDomain(forName: suite) }
         let preferences = Preferences(fixture)
         let settings = SettingsController(preferences: preferences)
-        let menu = MenuContent()
-        let menuView = menu.view
-        menu.apply(shortcut: "⇧⌘A", conflicted: false)
+        let welcome = Welcome(shortcut: "⇧⌘A", access: { false }) { _ in }
+        let record = RecordSetup { _ in }
+        let menu = CaptureMenu()
+        menu.apply(preferences.shortcut(.capture), conflicted: false)
+        let menuView = MenuPreview(commands: menu)
 
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let suffix = appearance == .aqua ? "light" : "dark"
@@ -25,7 +28,14 @@ enum Preview {
             session.selection = nil
             overlay.refresh()
             try save(overlay, appearance: appearance, to: directory.appendingPathComponent("entry-\(suffix).png"))
-            session.selection = CGRect(x: 225, y: 177, width: 583, height: 326)
+            session.selection = CGRect(x: 205, y: 123, width: 665, height: 392)
+            session.marks = [
+                Mark(tool: .rectangle, points: [CGPoint(x: 227, y: 236), CGPoint(x: 449, y: 423)],
+                     color: MarkTool.rectangle.defaultColor, width: 3),
+                Mark(tool: .arrow, points: [CGPoint(x: 665, y: 484), CGPoint(x: 570, y: 417)],
+                     color: MarkTool.arrow.defaultColor, width: 3),
+                Mark(tool: .number, points: [CGPoint(x: 638, y: 478)], color: glintBlue, width: 3, label: "1")
+            ]
             overlay.refresh()
             try save(overlay, appearance: appearance, to: directory.appendingPathComponent("selection-\(suffix).png"))
             if appearance == .aqua {
@@ -39,31 +49,165 @@ enum Preview {
                      to: directory.appendingPathComponent("settings-\(suffix).png"), background: true)
             try save(menuView, appearance: appearance,
                      to: directory.appendingPathComponent("menu-\(suffix).png"), background: true)
+            try save(welcome.content, appearance: appearance,
+                     to: directory.appendingPathComponent("welcome-\(suffix).png"), background: true)
+            try save(record.view, appearance: appearance,
+                     to: directory.appendingPathComponent("record-setup-\(suffix).png"), background: true)
+        }
+        preferences.directory = URL(fileURLWithPath: "/Users/Glint/Projects/Autumn Exhibition/Source Assets/Screenshot Exports", isDirectory: true)
+        settings.refreshDirectory()
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            try save(settings.content, appearance: appearance,
+                     to: directory.appendingPathComponent("settings-long-path-\(suffix).png"), background: true)
         }
 
         let result = OCRWindow(text: "秋日展览 · 展品资料\n\nNORTH STUDIO\nOctober 24 — December 02")
         try save(result.content, appearance: .aqua, to: directory.appendingPathComponent("ocr-result.png"), background: true)
+        let file = directory.appendingPathComponent("synthetic-recording.mp4")
+        try? FileManager.default.removeItem(at: file)
+        try await syntheticMovie(file)
+        let asset = AVURLAsset(url: file)
+        let generator = AVAssetImageGenerator(asset: asset)
+        let poster = try await generator.image(at: .zero).image
+        let review = MovieReview(asset: asset, duration: try await asset.load(.duration).seconds,
+                                 format: .mp4, folder: directory, preferences: preferences, initialFrame: poster)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            try save(review.content, appearance: appearance,
+                     to: directory.appendingPathComponent("record-review-\(suffix).png"), background: true)
+        }
+        try icon(at: directory.appendingPathComponent("icon.png"))
+        try iconComparison(to: directory)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            let bar = RecordingBar(size: CGSize(width: 282, height: 44))
+            bar.timer.stringValue = "00:12"
+            try save(bar, appearance: appearance, to: directory.appendingPathComponent("record-live-\(suffix).png"),
+                     background: true)
+            session.activate(.scroll)
+            let selection = CGRect(x: 175, y: 84, width: 638, height: 429)
+            session.selection = selection
+            overlay.refresh()
+            overlay.shelf.isHidden = true
+            let barRect = CGRect(x: 378, y: 526, width: 435, height: 46)
+            let scroll = ScrollingCapture(frame: CGRect(origin: .zero, size: barRect.size), placement: barRect,
+                                          region: selection, visible: screen) { _ in }
+            if let views = scroll.previewViews(image: backdrop) {
+                views.controls.frame = barRect
+                views.thumbnail.frame = CGRect(x: 826, y: 86, width: 180, height: 250)
+                overlay.addSubview(views.controls)
+                overlay.addSubview(views.thumbnail)
+                try save(overlay, appearance: appearance,
+                         to: directory.appendingPathComponent("scroll-live-\(suffix).png"))
+                views.controls.removeFromSuperview()
+                views.thumbnail.removeFromSuperview()
+            }
+        }
+    }
+
+    static func syntheticMovie(_ file: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
+        let width = 320, height = 192
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferCGImageCompatibilityKey as String: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
+        ])
+        guard writer.canAdd(input) else { throw CaptureError.output }
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? CaptureError.output }
+        writer.startSession(atSourceTime: .zero)
+        let scene = sample(size: CGSize(width: 1080, height: 650))
+        for index in 0..<36 {
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing else { throw writer.error ?? CaptureError.output }
+                try await Task.sleep(for: .milliseconds(3))
+            }
+            var pixel: CVPixelBuffer?
+            guard let pool = adaptor.pixelBufferPool,
+                  CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixel) == kCVReturnSuccess, let pixel else {
+                throw CaptureError.output
+            }
+            CVPixelBufferLockBaseAddress(pixel, [])
+            if let context = CGContext(data: CVPixelBufferGetBaseAddress(pixel), width: width, height: height, bitsPerComponent: 8,
+                                       bytesPerRow: CVPixelBufferGetBytesPerRow(pixel), space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) {
+                context.draw(scene, in: CGRect(x: 0, y: 0, width: width, height: height))
+                context.setFillColor(glintBlue.cgColor)
+                context.fillEllipse(in: CGRect(x: 33 + index * 6, y: 20, width: 13, height: 13))
+            }
+            CVPixelBufferUnlockBaseAddress(pixel, [])
+            guard adaptor.append(pixel, withPresentationTime: CMTime(value: Int64(index), timescale: 12)) else {
+                throw writer.error ?? CaptureError.output
+            }
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CaptureError.output }
     }
 
     static func icon(at url: URL) throws {
         let size: CGFloat = 1024
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { frame in
-            let tile = frame.insetBy(dx: 92, dy: 92)
-            let path = rounded(tile, 190)
-            NSGradient(starting: NSColor(srgbRed: 0.21, green: 0.26, blue: 0.72, alpha: 1),
-                       ending: NSColor(srgbRed: 0.27, green: 0.69, blue: 0.95, alpha: 1))?
-                .draw(in: path, angle: 55)
-            let edge = rounded(tile.insetBy(dx: 2, dy: 2), 188)
-            NSColor.white.withAlphaComponent(0.25).setStroke()
-            edge.lineWidth = 3
-            edge.stroke()
-            glintGlyph(size: 580, color: .white).draw(in: CGRect(x: 222, y: 222, width: 580, height: 580))
-            return true
-        }
+        let image = GlintIcon.selected.image(size: size)
         var frame = CGRect(x: 0, y: 0, width: size, height: size)
         guard let result = image.cgImage(forProposedRect: &frame, context: nil, hints: nil),
               let data = CaptureRenderer.png(result) else { throw CaptureError.output }
         try data.write(to: url)
+    }
+
+    private static func iconComparison(to directory: URL) throws {
+        let size = CGSize(width: 1114, height: 738)
+        let light = NSColor(srgbRed: 0.93, green: 0.94, blue: 0.96, alpha: 1)
+        let dark = NSColor(srgbRed: 0.09, green: 0.10, blue: 0.13, alpha: 1)
+        let board = NSImage(size: size, flipped: true) { frame in
+            light.setFill()
+            frame.fill()
+            dark.setFill()
+            CGRect(x: 557, y: 0, width: 557, height: 738).fill()
+            for (column, background) in [light, dark].enumerated() {
+                let x = CGFloat(column * 557 + 24)
+                let textColor: NSColor = background == light ? .black : .white
+                let title: [NSAttributedString.Key: Any] = [.foregroundColor: textColor, .font: NSFont.systemFont(ofSize: 16, weight: .semibold)]
+                let body: [NSAttributedString.Key: Any] = [.foregroundColor: textColor, .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)]
+                ((column == 0 ? "浅色背景" : "深色背景") as NSString).draw(at: CGPoint(x: x, y: 19), withAttributes: title)
+                for (row, candidate) in GlintIcon.allCases.enumerated() {
+                    let y = CGFloat(50 + row * 226)
+                    (candidate.name as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: title)
+                    let master = candidate.image(size: 512)
+                    master.draw(in: CGRect(x: x, y: y + 24, width: 186, height: 186))
+                    ("512 px 母版" as NSString).draw(at: CGPoint(x: x + 34, y: y + 193), withAttributes: body)
+                    for (side, offset) in [(128, 205), (32, 348), (16, 437)] {
+                        let thumb = candidate.image(size: CGFloat(side))
+                        let left = x + CGFloat(offset)
+                        thumb.draw(in: CGRect(x: left, y: y + 121 - CGFloat(side) / 2,
+                                              width: CGFloat(side), height: CGFloat(side)))
+                        ("\(side) px" as NSString).draw(at: CGPoint(x: left, y: y + 193), withAttributes: body)
+                    }
+                }
+            }
+            return true
+        }
+        var rect = CGRect(origin: .zero, size: size)
+        guard let image = board.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let data = CaptureRenderer.png(image) else { throw CaptureError.output }
+        try data.write(to: directory.appendingPathComponent("icon-comparison.png"))
+        for side in [16, 32, 128, 512] {
+            let size = CGSize(width: side, height: side)
+            let icon = GlintIcon.selected.image(size: CGFloat(side))
+            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                                             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+                  let context = NSGraphicsContext(bitmapImageRep: rep) else { continue }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            icon.draw(in: CGRect(origin: .zero, size: size))
+            NSGraphicsContext.restoreGraphicsState()
+            try rep.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("icon-\(side).png"))
+        }
     }
 
     private static func save(_ view: NSView, appearance: NSAppearance.Name, to url: URL,

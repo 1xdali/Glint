@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import Carbon
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -6,21 +8,34 @@ import UniformTypeIdentifiers
 final class GlintApp: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
     private let registry = ShortcutRegistry()
-    private let menu = MenuContent()
-    private let popover = NSPopover()
+    private let menu = CaptureMenu()
     private var status: NSStatusItem?
     private var settings: SettingsController?
     private var conflicts: Set<ShortcutAction> = []
     private var captureWindows: [CaptureWindow] = []
+    private var pointerMonitor: Any?
     private var session: CaptureSession?
     private var scrolling: ScrollingCapture?
     private var ocr: OCRWindow?
+    private var pinned: NSPanel?
+    private var guide: Welcome?
+    private var movies: [MovieReview] = []
+    private var recording: AnyObject?
+    private let recordOptions = NSPopover()
     private var busy = false
     private var previous: NSRunningApplication?
     private var wasSettingsVisible = false
     private var displayRevision = 0
+    private var captureRequest: UUID?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let id = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: {
+               $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && $0.isFinishedLaunching
+           }) {
+            NSApp.terminate(nil)
+            return
+        }
         let appMenu = NSMenu()
         let root = NSMenuItem()
         let commands = NSMenu()
@@ -37,11 +52,8 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         let icon = glintGlyph(size: 18, color: .black)
         icon.isTemplate = true
         status?.button?.image = icon
-        status?.button?.target = self
-        status?.button?.action = #selector(toggleMenu)
         status?.button?.setAccessibilityLabel("Glint")
-        popover.behavior = .transient
-        popover.contentViewController = menu
+        status?.menu = menu.menu
         menu.onCapture = { [weak self] in self?.start(.capture) }
         menu.onSettings = { [weak self] in self?.showSettings() }
         menu.onQuit = { NSApp.terminate(nil) }
@@ -60,25 +72,26 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             }
         }
         refreshMenu()
-        if !conflicts.isEmpty { showSettings() }
+        let launchEvent = NSAppleEventManager.shared().currentAppleEvent
+        let loginLaunch = launchEvent?.paramDescriptor(forKeyword: AEKeyword(keyAELaunchedAsLogInItem)) != nil
+        if !loginLaunch {
+            if !conflicts.isEmpty { showSettings() }
+            if !UserDefaults.standard.bool(forKey: "welcome-v2-complete") { showGuide() }
+        }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         displayRevision += 1
         if session != nil { dismissOverlay() }
         scrolling?.cancelCapture()
+        if #available(macOS 15, *) { (recording as? RegionRecorder)?.finish() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    @objc private func toggleMenu() {
-        guard let button = status?.button else { return }
-        if popover.isShown { popover.close() }
-        else { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
-    }
-
     @objc private func showSettings() {
-        popover.close()
+        conflicts = Set(conflicts.filter { !registry.register(preferences.shortcut($0), for: $0) })
+        refreshMenu()
         if settings == nil {
             let controller = SettingsController(preferences: preferences)
             controller.register = { [weak self] key, action in
@@ -95,14 +108,19 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     }
 
     private func refreshMenu() {
-        menu.apply(shortcut: preferences.shortcut(.capture).display, conflicted: conflicts.contains(.capture))
+        menu.apply(preferences.shortcut(.capture), conflicted: conflicts.contains(.capture))
         status?.button?.toolTip = conflicts.isEmpty ? "Glint  \(preferences.shortcut(.capture).display)" : "Glint · 快捷键冲突"
     }
 
     private func start(_ action: ShortcutAction) {
-        popover.close()
+        if recording != nil { return }
         if let scrolling { scrolling.cancelCapture(); return }
         if session != nil { dismissOverlay(); return }
+        if captureRequest != nil {
+            captureRequest = nil
+            restoreSettings()
+            return
+        }
         guard !busy else { return }
         guard CGPreflightScreenCaptureAccess() else {
             busy = true
@@ -116,9 +134,14 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         ocr?.window.close()
         ocr = nil
         busy = true
+        let request = UUID()
+        captureRequest = request
         let revision = displayRevision
         Task {
-            defer { busy = false }
+            defer {
+                if captureRequest == request { captureRequest = nil }
+                busy = false
+            }
             do {
                 let (transform, displays) = DesktopCapture.layout()
                 guard !displays.isEmpty else { throw CaptureError.noDisplay }
@@ -127,19 +150,20 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 if action == .display {
                     let display = displays.first { $0.rect.contains(pointer) } ?? displays[0]
                     let screen = try await DesktopCapture.snapshots(content: content, displays: [display])
-                    guard displayRevision == revision, let image = screen.first?.image else { restoreSettings(); return }
+                    guard captureRequest == request, displayRevision == revision, let image = screen.first?.image
+                    else { restoreSettings(); return }
                     restoreSettings()
                     try publish(image, save: false)
                 } else {
                     let frames = try await DesktopCapture.snapshots(content: content, displays: displays)
-                    guard displayRevision == revision else { restoreSettings(); return }
+                    guard captureRequest == request, displayRevision == revision else { restoreSettings(); return }
                     let capture = CaptureSession(screens: frames, windows: DesktopCapture.windowTargets(in: content),
                                                  pointer: pointer)
                     showOverlay(capture, displays: displays, transform: transform, content: content)
                 }
             } catch {
                 restoreSettings()
-                alert(title: "无法截图", description: error.localizedDescription)
+                if captureRequest == request { alert(title: "无法截图", description: error.localizedDescription) }
             }
         }
     }
@@ -148,18 +172,54 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                              content: SCShareableContent) {
         session = capture
         capture.onCancel = { [weak self] in self?.dismissOverlay() }
-        capture.onChange = { [weak self] in
-            self?.captureWindows.forEach { ($0.contentView as? OverlayView)?.refresh() }
+        capture.onChange = { [weak self, weak capture] in
+            if let capture { self?.refreshOverlays(capture) }
+        }
+        capture.onText = { [weak self, weak capture] point in
+            guard let self, let capture else { return }
+            (self.captureWindows[capture.toolbarScreen].contentView as? OverlayView)?.enterText(at: point)
+        }
+        capture.onAcquire = { [weak self, weak capture] in
+            guard let self, let capture else { return }
+            self.commit(capture, save: false, displays: displays, transform: transform, content: content)
+        }
+        capture.onPin = { [weak self, weak capture] in
+            guard let self, let capture, let image = self.render(capture) else { return }
+            self.dismissOverlay()
+            self.pin(image)
+        }
+        capture.onRecognize = { [weak self, weak capture] in
+            guard let self, let capture, let image = self.render(capture), !self.busy else { return }
+            self.busy = true
+            Task {
+                defer { self.busy = false }
+                do {
+                    let result = try await TextRecognition.read(image)
+                    guard self.session === capture else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(result, forType: .string)
+                    capture.hintOverride = "已复制识别文字"
+                } catch { capture.hintOverride = error.localizedDescription }
+                capture.onChange()
+            }
+        }
+        if #available(macOS 15, *) {
+            capture.onRecord = { [weak self, weak capture] anchor in
+                guard let self, let capture else { return }
+                self.configureRecording(anchor, capture: capture, displays: displays, transform: transform)
+            }
         }
         capture.onCommit = { [weak self, weak capture] save in
             guard let self, let capture else { return }
             self.commit(capture, save: save, displays: displays, transform: transform, content: content)
         }
         for (index, display) in displays.enumerated() {
-            let window = CaptureWindow(contentRect: display.appKitFrame, styleMask: [.borderless],
+            let window = CaptureWindow(contentRect: display.appKitFrame, styleMask: [.borderless, .nonactivatingPanel],
                                        backing: .buffered, defer: false)
             window.session = capture
             window.isReleasedWhenClosed = false
+            window.hidesOnDeactivate = false
+            window.animationBehavior = .none
             window.setFrame(display.appKitFrame, display: false)
             window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -170,22 +230,49 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             let view = OverlayView(session: capture, screenIndex: index, safeRect: display.visible)
             window.contentView = view
             window.initialFirstResponder = view
-            window.orderFrontRegardless()
             captureWindows.append(window)
         }
-        NSApp.activate(ignoringOtherApps: true)
-        captureWindows[capture.toolbarScreen].makeKeyAndOrderFront(nil)
+        refreshOverlays(capture)
+        pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) {
+            [weak capture] event in
+            guard let capture else { return }
+            let p = transform.point(NSEvent.mouseLocation)
+            if capture.gesture != nil, event.type == .leftMouseDragged { capture.drag(to: p) }
+            else { capture.transferPointer(p) }
+        }
         NSCursor.crosshair.set()
     }
 
+    private func refreshOverlays(_ capture: CaptureSession) {
+        guard session === capture, captureWindows.indices.contains(capture.toolbarScreen) else { return }
+        for (i, window) in captureWindows.enumerated() {
+            guard let view = window.contentView as? OverlayView else { continue }
+            let intersects = capture.outputRect.map { capture.editing && $0.intersects(capture.screens[i].rect) } ?? false
+            if i == capture.toolbarScreen || intersects || (capture.gesture != nil && window.isVisible) {
+                view.refresh()
+                if !window.isVisible {
+                    view.display()
+                    window.display()
+                    window.orderFrontRegardless()
+                }
+            } else if window.isVisible {
+                window.orderOut(nil)
+            }
+        }
+        let active = captureWindows[capture.toolbarScreen]
+        if capture.gesture == nil && !active.isKeyWindow { active.makeKey() }
+    }
+
     private func dismissOverlay(restore: Bool = true) {
+        recordOptions.close()
+        if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
         captureWindows.forEach { $0.orderOut(nil) }
         captureWindows.removeAll()
         session = nil
         NSCursor.arrow.set()
         if restore {
             restoreSettings()
-            if !wasSettingsVisible, let previous, previous != NSRunningApplication.current {
+            if !wasSettingsVisible, NSApp.isActive, let previous, previous != NSRunningApplication.current {
                 previous.activate(options: [])
             }
         }
@@ -198,26 +285,38 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     private func commit(_ capture: CaptureSession, save: Bool, displays: [DisplayInfo], transform: DesktopTransform,
                         content: SCShareableContent) {
         guard !busy, let rect = capture.outputRect, !rect.isEmpty else { return }
-        if save && (capture.mode == .ocr || capture.mode == .scroll) { return }
-        if capture.mode == .scroll {
-            startScroll(rect, displays: displays, transform: transform)
+        if !capture.editing && save && (capture.mode == .ocr || capture.mode == .scroll) { return }
+        if !capture.editing && capture.mode == .scroll {
+            startScroll(rect, capture: capture, displays: displays, transform: transform, content: content)
+            return
+        }
+        if capture.asset == nil && capture.mode == .display {
+            capture.accept(capture.screens[capture.toolbarScreen])
+            return
+        }
+        if capture.asset == nil && capture.mode == .window, let target = capture.windowTarget {
+            busy = true
+            Task {
+                defer { busy = false }
+                do {
+                    let image = try await DesktopCapture.window(target.id, in: content)
+                    guard session === capture else { return }
+                    capture.accept(ScreenFrame(rect: target.rect, image: image))
+                } catch {
+                    capture.hintOverride = error.localizedDescription
+                    capture.onChange()
+                }
+            }
             return
         }
         let mode = capture.mode
-        let id = capture.windowTarget?.id
-        dismissOverlay(restore: mode != .ocr && !save)
+        guard let output = render(capture) else { return }
+        if save { captureWindows.forEach { $0.orderOut(nil) } }
+        else { dismissOverlay(restore: mode != .ocr) }
         busy = true
         Task {
             defer { busy = false }
             do {
-                let output: CGImage
-                if mode == .window, let id {
-                    output = try await DesktopCapture.window(id, in: content)
-                } else {
-                    guard let image = CaptureRenderer.render(selection: rect, screens: capture.screens)
-                    else { throw CaptureError.output }
-                    output = image
-                }
                 if mode == .ocr {
                     let text = try await TextRecognition.read(output)
                     let result = OCRWindow(text: text)
@@ -226,41 +325,68 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                     NSApp.activate(ignoringOtherApps: true)
                     result.window.makeKeyAndOrderFront(nil)
                 } else {
-                    restoreSettings()
-                    try publish(output, save: save)
+                    let written = try publish(output, save: save)
+                    if save {
+                        if written { dismissOverlay() }
+                        else { refreshOverlays(capture) }
+                    }
                 }
             } catch {
-                restoreSettings()
                 alert(title: mode == .ocr ? "文字识别" : "截图未完成", description: error.localizedDescription)
+                if save { refreshOverlays(capture) }
+                else { restoreSettings() }
             }
         }
     }
 
-    private func startScroll(_ rect: CGRect, displays: [DisplayInfo], transform: DesktopTransform) {
+    private func render(_ capture: CaptureSession) -> CGImage? {
+        guard let rect = capture.outputRect else { return nil }
+        return CaptureRenderer.render(selection: rect, screens: capture.sources, marks: capture.marks)
+    }
+
+    private func startScroll(_ rect: CGRect, capture: CaptureSession, displays: [DisplayInfo],
+                             transform: DesktopTransform, content: SCShareableContent) {
         guard rect.width >= 80, rect.height >= 80, let display = displays.first(where: { $0.rect.contains(rect) })
         else {
             session?.hintOverride = CaptureError.invalidScrollRegion.errorDescription
             session?.onChange()
             return
         }
-        let size = CGSize(width: 379, height: 46)
+        let size = CGSize(width: 435, height: 46)
         let placement = toolbarFrame(selection: rect, visible: display.visible, size: size)
         let controls = ScrollingCapture(frame: CGRect(origin: .zero, size: size),
-                                        placement: transform.rect(placement)) { [weak self] completion in
+                                        placement: transform.rect(placement), region: rect,
+                                        visible: transform.rect(display.visible)) { [weak self] completion in
             guard let self else { return }
             self.scrolling = nil
             self.restoreSettings()
             switch completion {
+            case let .edit(image):
+                capture.onScrollRecovery?(image)
             case let .ready(image, save):
-                do { try self.publish(image, save: save) }
-                catch { self.alert(title: "截图未完成", description: error.localizedDescription) }
+                do {
+                    if try !self.publish(image, save: save) { capture.onScrollRecovery?(image) }
+                } catch {
+                    self.alert(title: "截图未完成", description: error.localizedDescription)
+                    capture.onScrollRecovery?(image)
+                }
             case let .failed(error):
                 self.alert(title: "滚动截图未完成", description: error.localizedDescription)
             case .cancelled: break
             }
         }
+        capture.onScrollRecovery = { [weak self, weak capture] image in
+            guard let self, let capture else { return }
+            let limit = display.visible.insetBy(dx: 30, dy: 68)
+            let factor = min(1, limit.width / CGFloat(image.width), limit.height / CGFloat(image.height))
+            let size = CGSize(width: CGFloat(image.width) * factor, height: CGFloat(image.height) * factor)
+            let origin = clamp(rect.origin, to: CGRect(x: limit.minX, y: limit.minY,
+                width: max(0, limit.width - size.width), height: max(0, limit.height - size.height)))
+            capture.accept(ScreenFrame(rect: CGRect(origin: origin, size: size), image: image))
+            self.showOverlay(capture, displays: displays, transform: transform, content: content)
+        }
         dismissOverlay(restore: false)
-        if let previous, previous != NSRunningApplication.current { previous.activate(options: []) }
+        if NSApp.isActive, let previous, previous != NSRunningApplication.current { previous.activate(options: []) }
         scrolling = controls
         controls.start {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -268,7 +394,143 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func publish(_ image: CGImage, save: Bool) throws {
+    private func pin(_ image: CGImage) {
+        pinned?.close()
+        let factor = min(1, 640 / CGFloat(image.width), 520 / CGFloat(image.height))
+        let size = CGSize(width: CGFloat(image.width) * factor, height: CGFloat(image.height) * factor)
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .utilityWindow],
+                            backing: .buffered, defer: false)
+        panel.title = "Glint"
+        panel.isReleasedWhenClosed = false
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.isMovableByWindowBackground = true
+        let view = NSImageView(image: NSImage(cgImage: image, size: size))
+        view.imageScaling = .scaleProportionallyUpOrDown
+        panel.contentView = view
+        panel.center()
+        panel.orderFrontRegardless()
+        pinned = panel
+    }
+
+    private func showGuide() {
+        let controller = Welcome(shortcut: preferences.shortcut(.capture).display) { [weak self] tryCapture in
+            UserDefaults.standard.set(true, forKey: "welcome-v2-complete")
+            self?.guide?.window.close()
+            if tryCapture { self?.start(.capture) }
+        }
+        guide = controller
+        NSApp.activate(ignoringOtherApps: true)
+        controller.window.makeKeyAndOrderFront(nil)
+    }
+
+    @available(macOS 15, *)
+    private func configureRecording(_ anchor: NSView, capture: CaptureSession, displays: [DisplayInfo],
+                                    transform: DesktopTransform) {
+        if recordOptions.isShown { recordOptions.close(); return }
+        recordOptions.behavior = .transient
+        recordOptions.contentViewController = RecordSetup { [weak self, weak capture] options in
+            guard let self, let capture, !self.busy else { return }
+            self.recordOptions.close()
+            guard let rect = capture.validSelection, rect.width >= 80, rect.height >= 80,
+                  let display = displays.first(where: { $0.rect.contains(rect) }) else {
+                capture.hintOverride = "请在同一显示器框选至少 80 × 80 点"
+                capture.onChange()
+                return
+            }
+            self.startRecording(options, rect: rect, display: display, transform: transform)
+        }
+        recordOptions.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    }
+
+    @available(macOS 15, *)
+    private func startRecording(_ options: MovieOptions, rect: CGRect, display: DisplayInfo,
+                                transform: DesktopTransform) {
+        busy = true
+        Task {
+            defer { busy = false }
+            var camera: CameraTile?
+            var controls: NSPanel?
+            do {
+                if options.microphone, !(await AVCaptureDevice.requestAccess(for: .audio)) {
+                    throw NSError(domain: "Glint", code: 1, userInfo: [NSLocalizedDescriptionKey: "麦克风权限未授权。"])
+                }
+                if options.camera, !(await AVCaptureDevice.requestAccess(for: .video)) {
+                    throw NSError(domain: "Glint", code: 2, userInfo: [NSLocalizedDescriptionKey: "摄像头权限未授权。"])
+                }
+                guard session != nil else { return }
+                dismissOverlay(restore: false)
+                if options.camera {
+                    let width = min(156, rect.width / 3), height = min(110, rect.height / 3)
+                    let frame = CGRect(x: rect.maxX - width - 9, y: rect.maxY - height - 9, width: width, height: height)
+                    camera = try CameraTile(frame: transform.rect(frame))
+                }
+                let placement = toolbarFrame(selection: rect, visible: display.visible, size: CGSize(width: 282, height: 44))
+                let panel = RegionRecorder.panel(at: transform.rect(placement))
+                panel.orderFrontRegardless()
+                controls = panel
+                let pid = ProcessInfo.processInfo.processIdentifier
+                var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                for _ in 0..<5 where !content.applications.contains(where: { $0.processID == pid }) ||
+                    (options.camera && !content.windows.contains(where: { Int($0.windowID) == camera?.window.windowNumber })) {
+                    try await Task.sleep(for: .milliseconds(70))
+                    content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                }
+                let (_, config) = try DesktopCapture.regionSource(rect, display: display, content: content)
+                guard let target = content.displays.first(where: { $0.displayID == display.id }) else {
+                    throw CaptureError.noDisplay
+                }
+                let own = content.applications.filter { $0.processID == pid }
+                guard !own.isEmpty else { throw CaptureError.output }
+                let cameraWindows = content.windows.filter { camera?.window.windowNumber == Int($0.windowID) }
+                if options.camera && cameraWindows.isEmpty { throw CaptureError.output }
+                let filter = SCContentFilter(display: target, excludingApplications: own, exceptingWindows: cameraWindows)
+                config.width = max(2, config.width & ~1)
+                config.height = max(2, config.height & ~1)
+                config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+                config.showsCursor = options.cursor
+                config.capturesAudio = options.sound
+                config.excludesCurrentProcessAudio = true
+                config.captureMicrophone = options.microphone
+                let recorder = try RegionRecorder(filter: filter, config: config, controls: panel) {
+                    [weak self, camera] files, folder, error in
+                    camera?.close()
+                    guard let self else { return }
+                    self.recording = nil
+                    self.restoreSettings()
+                    Task {
+                        do {
+                            let asset = try await MovieExport.joined(files)
+                            let duration = try await asset.load(.duration).seconds
+                            let review = MovieReview(asset: asset, duration: duration, format: options.format, folder: folder,
+                                                     preferences: self.preferences, interrupted: error != nil)
+                            self.movies.removeAll { !$0.window.isVisible }
+                            self.movies.append(review)
+                            NSApp.activate(ignoringOtherApps: true)
+                            review.window.makeKeyAndOrderFront(nil)
+                        } catch {
+                            if files.isEmpty { try? FileManager.default.removeItem(at: folder) }
+                            let message = files.isEmpty ? error.localizedDescription :
+                                "可用录制片段已保留在 \(folder.path)"
+                            self.alert(title: "录制预览无法打开", description: message)
+                        }
+                    }
+                }
+                recording = recorder
+                recorder.start()
+                if NSApp.isActive, let previous, previous != NSRunningApplication.current { previous.activate(options: []) }
+            } catch {
+                controls?.orderOut(nil)
+                camera?.close()
+                alert(title: "无法开始录制", description: error.localizedDescription)
+                if let session { refreshOverlays(session) }
+                else { restoreSettings() }
+            }
+        }
+    }
+
+    @discardableResult
+    private func publish(_ image: CGImage, save: Bool) throws -> Bool {
         guard let data = CaptureRenderer.png(image) else { throw CaptureError.output }
         if save {
             let stem = PNGFiles.stem(rule: preferences.rule)
@@ -282,12 +544,13 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 dialog.canCreateDirectories = true
                 if dialog.runModal() == .OK, let url = dialog.url {
                     _ = try PNGFiles.save(data, in: url.deletingLastPathComponent(), stem: url.deletingPathExtension().lastPathComponent)
-                }
+                } else { return false }
             }
         } else {
             NSPasteboard.general.clearContents()
             guard NSPasteboard.general.setData(data, forType: .png) else { throw CaptureError.output }
         }
+        return true
     }
 
     private func showPermission() {
@@ -297,12 +560,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         prompt.informativeText = "在系统设置的「隐私与安全性 → 屏幕与系统音频录制」中允许 Glint。授权后如有提示，请重新打开应用。"
         prompt.addButton(withTitle: "打开系统设置")
         prompt.addButton(withTitle: "稍后")
-        if prompt.runModal() == .alertFirstButtonReturn {
-            if !CGRequestScreenCaptureAccess(),
-               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                NSWorkspace.shared.open(url)
-            }
-        }
+        if prompt.runModal() == .alertFirstButtonReturn { openScreenPermissionSettings() }
     }
 
     private func alert(title: String, description: String) {

@@ -148,20 +148,30 @@ enum PNGFiles {
         return String(stem.prefix(48))
     }
 
-    static func save(_ data: Data, in directory: URL, stem: String) throws -> URL {
+    static func save(_ data: Data, in directory: URL, stem: String, extension suffix: String = "png") throws -> URL {
         let temp = directory.appendingPathComponent(".glint-\(UUID().uuidString).tmp")
         try data.write(to: temp, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: temp) }
+        return try install(temp, in: directory, stem: stem, suffix: suffix)
+    }
+
+    static func save(file: URL, in directory: URL, stem: String, extension suffix: String) throws -> URL {
+        let temp = directory.appendingPathComponent(".glint-\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try FileManager.default.copyItem(at: file, to: temp)
+        return try install(temp, in: directory, stem: stem, suffix: suffix)
+    }
+
+    private static func install(_ temp: URL, in directory: URL, stem: String, suffix: String) throws -> URL {
         for index in 1...10_000 {
-            let name = index == 1 ? "\(stem).png" : "\(stem) (\(index)).png"
+            let name = index == 1 ? "\(stem).\(suffix)" : "\(stem) (\(index)).\(suffix)"
             let destination = directory.appendingPathComponent(name)
-            do {
-                try FileManager.default.linkItem(at: temp, to: destination)
-                return destination
-            } catch {
-                let error = error as NSError
-                guard error.domain == NSCocoaErrorDomain, error.code == NSFileWriteFileExistsError else { throw error }
+            let result = temp.withUnsafeFileSystemRepresentation { from in
+                destination.withUnsafeFileSystemRepresentation { to in renamex_np(from, to, UInt32(RENAME_EXCL)) }
             }
+            if result == 0 { return destination }
+            let code = errno
+            guard code == EEXIST else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
         }
         throw CocoaError(.fileWriteFileExists)
     }

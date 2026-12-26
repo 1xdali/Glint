@@ -1,103 +1,108 @@
 import AppKit
-
-final class MenuRow: NSButton {
-    private let icon: NSImageView
-    private let label: NSTextField
-    private let suffix: NSTextField
-    private var isHovered = false
-    private var tracking: NSTrackingArea?
-    var primary = false { didSet { needsDisplay = true; refreshColors() } }
-    var keyText: String {
-        get { suffix.stringValue }
-        set { suffix.stringValue = newValue }
-    }
-
-    init(title: String, symbol name: String, key: String, width: CGFloat) {
-        icon = NSImageView(image: symbol(name, title, size: 14) ?? NSImage())
-        label = NSTextField(labelWithString: title)
-        suffix = NSTextField(labelWithString: key)
-        super.init(frame: .zero)
-        self.title = ""
-        isBordered = false
-        setAccessibilityLabel(title)
-        label.font = .systemFont(ofSize: 13, weight: .medium)
-        suffix.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
-        suffix.alignment = .right
-        icon.frame = CGRect(x: 10, y: 8, width: 18, height: 18)
-        label.frame = CGRect(x: 37, y: 7, width: 99, height: 19)
-        suffix.frame = CGRect(x: 134, y: 7, width: width - 145, height: 17)
-        addSubview(icon)
-        addSubview(label)
-        addSubview(suffix)
-        refreshColors()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
-                                  owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
-
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refreshColors() }
-
-    private func refreshColors() {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        icon.contentTintColor = primary ? (dark ? frameBlue : glintBlue) : .secondaryLabelColor
-        suffix.textColor = .secondaryLabelColor
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let color = primary ? (dark ? frameBlue : glintBlue) : NSColor.labelColor
-        color.withAlphaComponent(primary ? (isHovered ? 0.18 : 0.10) : (isHovered ? 0.09 : 0)).setFill()
-        rounded(bounds, 8).fill()
-    }
-}
+import Carbon
 
 @MainActor
-final class MenuContent: NSViewController {
-    static let size = CGSize(width: 237, height: 119)
-    private let capture = MenuRow(title: "截图", symbol: "viewfinder", key: "", width: 221)
+final class CaptureMenu: NSObject {
+    let menu = NSMenu()
+    private let captureItem: NSMenuItem
+    private(set) var shortcutText = ""
     var onCapture: () -> Void = {}
     var onSettings: () -> Void = {}
     var onQuit: () -> Void = {}
 
-    override func loadView() {
-        view = FlippedView(frame: CGRect(origin: .zero, size: Self.size))
-        preferredContentSize = Self.size
-        capture.primary = true
-        add(capture, y: 8, action: #selector(start))
-        let line = NSBox(frame: CGRect(x: 17, y: 48, width: 203, height: 1))
-        line.boxType = .separator
-        view.addSubview(line)
-        add(MenuRow(title: "设置", symbol: "gearshape", key: "⌘,", width: 221),
-            y: 52, action: #selector(settings))
-        add(MenuRow(title: "退出 Glint", symbol: "power", key: "⌘Q", width: 221),
-            y: 81, action: #selector(quit))
+    override init() {
+        captureItem = NSMenuItem(title: "截图", action: #selector(capture), keyEquivalent: "")
+        super.init()
+        menu.autoenablesItems = false
+        configure(captureItem, icon: "viewfinder")
+        menu.addItem(.separator())
+        configure(NSMenuItem(title: "设置…", action: #selector(settings), keyEquivalent: ","), icon: "gearshape")
+        configure(NSMenuItem(title: "退出 Glint", action: #selector(quit), keyEquivalent: "q"), icon: "power")
     }
 
-    func apply(shortcut: String, conflicted: Bool) {
-        capture.keyText = conflicted ? "快捷键冲突" : shortcut
-        capture.toolTip = conflicted ? "请在设置中更换快捷键" : shortcut
+    func apply(_ shortcut: Shortcut, conflicted: Bool) {
+        captureItem.title = "截图"
+        shortcutText = conflicted ? "" : shortcut.display
+        captureItem.toolTip = conflicted ? "快捷键已被占用，可在设置中更换。" : nil
+        captureItem.keyEquivalent = conflicted ? "" : equivalent(shortcut.label)
+        var flags: NSEvent.ModifierFlags = []
+        if shortcut.modifiers & UInt32(cmdKey) != 0 { flags.insert(.command) }
+        if shortcut.modifiers & UInt32(shiftKey) != 0 { flags.insert(.shift) }
+        if shortcut.modifiers & UInt32(optionKey) != 0 { flags.insert(.option) }
+        if shortcut.modifiers & UInt32(controlKey) != 0 { flags.insert(.control) }
+        captureItem.keyEquivalentModifierMask = flags
     }
 
-    private func add(_ row: MenuRow, y: CGFloat, action: Selector) {
-        row.frame = CGRect(x: 8, y: y, width: 221, height: 33)
-        row.target = self
-        row.action = action
-        view.addSubview(row)
+    private func equivalent(_ label: String) -> String {
+        let equivalents = ["↩": "\r", "⇥": "\t", "空格": " ", "⌫": "\u{8}", "⌤": "\u{3}",
+                           "←": "\u{F702}", "→": "\u{F703}", "↓": "\u{F701}", "↑": "\u{F700}"]
+        if let equivalent = equivalents[label] { return equivalent }
+        if label.first == "F", let number = Int(label.dropFirst()), (1...12).contains(number),
+           let scalar = UnicodeScalar(0xF703 + number) { return String(scalar) }
+        return label.lowercased()
     }
 
-    @objc private func start() { onCapture() }
+    private func configure(_ item: NSMenuItem, icon: String) {
+        item.target = self
+        item.image = symbol(icon, item.title, size: 13)
+        item.image?.isTemplate = true
+        menu.addItem(item)
+    }
+
+    @objc private func capture() { onCapture() }
     @objc private func settings() { onSettings() }
     @objc private func quit() { onQuit() }
+}
+
+@MainActor
+final class MenuPreview: NSView {
+    private let commands: CaptureMenu
+    init(commands: CaptureMenu) {
+        self.commands = commands
+        super.init(frame: CGRect(x: 0, y: 0, width: 202, height: 94))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 7).fill()
+        NSColor.separatorColor.setStroke()
+        rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 7).stroke()
+        let keys = [commands.shortcutText, "", "⌘,", "⌘Q"]
+        var y: CGFloat = 7
+        for (i, item) in commands.menu.items.enumerated() {
+            if item.isSeparatorItem {
+                NSColor.separatorColor.setFill()
+                CGRect(x: 11, y: y + 4, width: bounds.width - 22, height: 1).fill()
+                y += 10
+                continue
+            }
+            if i == 0 {
+                NSColor.selectedContentBackgroundColor.setFill()
+                rounded(CGRect(x: 5, y: y, width: bounds.width - 10, height: 23), 5).fill()
+            }
+            let tint: NSColor = i == 0 ? .alternateSelectedControlTextColor : .labelColor
+            let iconFrame = CGRect(x: 12, y: y + 4, width: 16, height: 16)
+            if let image = item.image, let context = NSGraphicsContext.current?.cgContext {
+                context.saveGState()
+                context.clip(to: iconFrame)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+                image.draw(in: iconFrame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                context.setBlendMode(.sourceIn)
+                context.setFillColor(tint.cgColor)
+                context.fill(iconFrame)
+                context.endTransparencyLayer()
+                context.restoreGState()
+            }
+            let font = NSFont.menuFont(ofSize: 13)
+            let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: tint, .font: font]
+            (item.title as NSString).draw(at: CGPoint(x: 36, y: y + 3), withAttributes: attrs)
+            let key = keys[i] as NSString
+            let keyAttrs: [NSAttributedString.Key: Any] = [.foregroundColor: i == 0 ? tint : NSColor.secondaryLabelColor, .font: font]
+            key.draw(at: CGPoint(x: bounds.width - 12 - key.size(withAttributes: keyAttrs).width, y: y + 3),
+                     withAttributes: keyAttrs)
+            y += 23
+        }
+    }
 }

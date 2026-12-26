@@ -26,18 +26,30 @@ func drawTopDown(_ image: CGImage, in context: CGContext, rect: CGRect) {
 }
 
 enum CaptureRenderer {
-    static func render(selection: CGRect, screens: [ScreenFrame]) -> CGImage? {
+    static func render(selection: CGRect, screens: [ScreenFrame], marks: [Mark] = []) -> CGImage? {
         let sources = screens.filter { $0.rect.intersects(selection) }
         guard let scale = sources.map(\.scale).max(), scale > 0 else { return nil }
-        if sources.count == 1, let source = sources.first, source.rect == selection { return source.image }
-        let pixels = CGRect(x: selection.minX * scale, y: selection.minY * scale,
-                            width: selection.width * scale, height: selection.height * scale).integral
+        if marks.isEmpty, sources.count == 1, let source = sources.first, source.rect == selection { return source.image }
+        let fullSource = sources.count == 1 && sources[0].rect == selection
+        let pixels = fullSource ?
+            CGRect(x: selection.minX * scale, y: selection.minY * scale,
+                   width: CGFloat(sources[0].image.width), height: CGFloat(sources[0].image.height)) :
+            CGRect(x: selection.minX * scale, y: selection.minY * scale,
+                   width: selection.width * scale, height: selection.height * scale).integral
         guard let context = makeBitmap(width: Int(pixels.width), height: Int(pixels.height)) else { return nil }
         context.translateBy(x: -pixels.minX, y: pixels.maxY)
-        context.scaleBy(x: scale, y: -scale)
+        if fullSource {
+            let yScale = CGFloat(sources[0].image.height) / selection.height
+            context.translateBy(x: 0, y: selection.minY * (yScale - scale))
+            context.scaleBy(x: scale, y: -yScale)
+        } else {
+            context.scaleBy(x: scale, y: -scale)
+        }
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fill(selection.insetBy(dx: -1, dy: -1))
         for source in sources { drawTopDown(source.image, in: context, rect: source.rect) }
+        context.clip(to: selection)
+        drawMarks(marks, in: context, sources: sources)
         return context.makeImage()
     }
 

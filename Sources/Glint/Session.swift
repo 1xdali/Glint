@@ -44,6 +44,7 @@ final class CaptureSession {
         case select(CGPoint)
         case move(CGPoint, CGRect)
         case resize(CGPoint, CGRect, BoxHandle)
+        case draw
     }
 
     let screens: [ScreenFrame]
@@ -60,6 +61,52 @@ final class CaptureSession {
     var onCommit: (Bool) -> Void = { _ in }
     var onCancel: () -> Void = {}
     var hintOverride: String?
+    var asset: ScreenFrame?
+    var marks: [Mark] = []
+    var draft: Mark?
+    var tool: MarkTool?
+    var ink: [MarkTool: NSColor] = [:]
+    var thickness: CGFloat = 3
+    var shelfOrigin: CGPoint?
+    var onText: (CGPoint) -> Void = { _ in }
+    var onPin: () -> Void = {}
+    var onRecognize: () -> Void = {}
+    var onAcquire: () -> Void = {}
+    var onRecord: (NSView) -> Void = { _ in }
+    var onScrollRecovery: ((CGImage) -> Void)?
+
+    var editing: Bool {
+        validSelection != nil && (asset != nil || mode == .region)
+    }
+
+    var sources: [ScreenFrame] { asset.map { [$0] } ?? screens }
+
+    func use(_ tool: MarkTool) {
+        self.tool = self.tool == tool ? nil : tool
+        onChange()
+    }
+
+    func addText(_ value: String, at point: CGPoint) {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        marks.append(makeMark(.text, at: point, label: text))
+        onChange()
+    }
+
+    private func makeMark(_ tool: MarkTool, at point: CGPoint, label: String = "") -> Mark {
+        Mark(tool: tool, points: [point, point], color: ink[tool] ?? tool.defaultColor,
+             width: thickness, label: label)
+    }
+
+    func accept(_ frame: ScreenFrame) {
+        asset = frame
+        selection = frame.rect
+        onChange()
+    }
+
+    func undo() {
+        if !marks.isEmpty { marks.removeLast(); onChange() }
+    }
 
     init(screens: [ScreenFrame], windows: [WindowTarget] = [], pointer: CGPoint) {
         self.screens = screens
@@ -72,6 +119,7 @@ final class CaptureSession {
     var validSelection: CGRect? { selection.flatMap { $0.width >= 4 && $0.height >= 4 ? $0 : nil } }
 
     var outputRect: CGRect? {
+        if asset != nil { return validSelection }
         switch mode {
         case .window: return windowTarget.map { $0.rect.intersection(bounds) }
         case .display: return screens[toolbarScreen].rect
@@ -81,6 +129,7 @@ final class CaptureSession {
 
     func hover(at point: CGPoint) {
         hoverPoint = point
+        if asset != nil { return }
         if mode == .window && !pinnedWindow {
             windowTarget = windows.first { $0.rect.contains(point) }
         } else if mode == .display, let index = screens.firstIndex(where: { $0.rect.contains(point) }) {
@@ -89,23 +138,31 @@ final class CaptureSession {
         if outputRect == nil || mode == .display || mode == .window { onChange() }
     }
 
+    func transferPointer(_ point: CGPoint) {
+        guard !editing, gesture == nil, let index = screens.firstIndex(where: { $0.rect.contains(point) }),
+              index != toolbarScreen else { return }
+        toolbarScreen = index
+        hover(at: point)
+        onChange()
+    }
+
     func begin(at point: CGPoint, clicks: Int) {
         hintOverride = nil
         if let index = screens.firstIndex(where: { $0.rect.contains(point) }) { toolbarScreen = index }
         hover(at: point)
-        if mode == .window {
+        if asset == nil && mode == .window {
             windowTarget = windows.first { $0.rect.contains(point) }
             pinnedWindow = windowTarget != nil
             onChange()
-            if clicks == 2, outputRect != nil { onCommit(false) }
+            if outputRect != nil { onAcquire() }
             return
         }
-        if mode == .display {
-            if clicks == 2, outputRect != nil { onCommit(false) }
+        if asset == nil && mode == .display {
+            onAcquire()
             return
         }
         if let rect = validSelection {
-            if clicks == 2, rect.contains(point) {
+            if clicks == 2, tool == nil, rect.contains(point) {
                 onCommit(false)
                 return
             }
@@ -114,16 +171,33 @@ final class CaptureSession {
                 return
             }
             if rect.contains(point) {
-                gesture = .move(point, rect)
+                if let tool {
+                    if tool == .text { onText(point); return }
+                    if tool == .number {
+                        marks.append(makeMark(.number, at: point,
+                                              label: String(marks.filter { $0.tool == .number }.count + 1)))
+                        onChange()
+                        return
+                    }
+                    draft = makeMark(tool, at: point)
+                    gesture = .draw
+                } else {
+                    gesture = .move(point, rect)
+                }
                 return
             }
         }
+        if asset != nil { return }
+        marks.removeAll()
+        tool = nil
+        shelfOrigin = nil
         selection = nil
         gesture = .select(point)
         onChange()
     }
 
     func drag(to point: CGPoint) {
+        let bounds = asset?.rect ?? bounds
         let point = clamp(point, to: bounds)
         switch gesture {
         case let .select(start):
@@ -132,6 +206,12 @@ final class CaptureSession {
             selection = moved(original, by: delta(from: start, to: point), within: bounds)
         case let .resize(start, original, handle):
             selection = handle.resize(original, by: delta(from: start, to: point), within: bounds)
+        case .draw:
+            guard let selection, var draft else { return }
+            let end = clamp(point, to: selection)
+            if draft.tool == .pen { draft.points.append(end) }
+            else { draft.points[1] = end }
+            self.draft = draft
         case nil:
             return
         }
@@ -142,6 +222,10 @@ final class CaptureSession {
     func end(at point: CGPoint) {
         guard gesture != nil else { return }
         drag(to: point)
+        if let draft {
+            if draft.tool == .pen || draft.points.first != draft.points.last { marks.append(draft) }
+            self.draft = nil
+        }
         selection = validSelection
         gesture = nil
         onChange()
@@ -149,6 +233,11 @@ final class CaptureSession {
 
     func activate(_ mode: CaptureMode) {
         hintOverride = nil
+        marks.removeAll()
+        draft = nil
+        tool = nil
+        asset = nil
+        shelfOrigin = nil
         self.mode = mode
         windowTarget = nil
         pinnedWindow = false

@@ -1,12 +1,17 @@
 import AppKit
 
-final class CaptureWindow: NSWindow {
+final class CaptureWindow: NSPanel {
     weak var session: CaptureSession?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, let session {
+            if let editor = contentView as? OverlayView, editor.isEnteringText {
+                if event.keyCode == 53 { editor.finishText(commit: false); return }
+                super.sendEvent(event)
+                return
+            }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if event.keyCode == 53 { session.onCancel(); return }
             if event.keyCode == 36 || event.keyCode == 76 { session.onCommit(false); return }
@@ -14,19 +19,30 @@ final class CaptureWindow: NSWindow {
                 switch event.charactersIgnoringModifiers?.lowercased() {
                 case "c": session.onCommit(false); return
                 case "s": session.onCommit(true); return
+                case "z": session.undo(); return
                 default: break
                 }
+            } else if !flags.contains(.control), !flags.contains(.option),
+                      let key = event.charactersIgnoringModifiers?.lowercased(), session.editing {
+                if let tool = MarkTool(rawValue: key) { session.use(tool); return }
+                if key == "v" { session.tool = nil; session.onChange(); return }
+                if key == "i" { session.onPin(); return }
+                if key == "x" { session.onRecognize(); return }
             }
         }
         super.sendEvent(event)
     }
 }
 
-final class OverlayView: NSView {
+final class OverlayView: NSView, NSTextFieldDelegate {
     let session: CaptureSession
     let screenIndex: Int
     let safeRect: CGRect
     let shelf: ToolShelf
+    let markup: MarkupShelf
+    private var gripStart: CGPoint = .zero
+    private var textEntry: (NSTextField, CGPoint)?
+    var isEnteringText: Bool { textEntry != nil }
     private var tracking: NSTrackingArea?
     private var screen: ScreenFrame { session.screens[screenIndex] }
 
@@ -39,8 +55,21 @@ final class OverlayView: NSView {
         self.screenIndex = screenIndex
         self.safeRect = safeRect
         shelf = ToolShelf(session: session)
+        markup = MarkupShelf(session: session)
         super.init(frame: CGRect(origin: .zero, size: session.screens[screenIndex].rect.size))
         addSubview(shelf)
+        addSubview(markup)
+        markup.configureGrip { [weak self] location, start in
+            guard let self else { return }
+            let p = self.convert(location, from: nil)
+            if start {
+                self.gripStart = CGPoint(x: p.x - self.markup.frame.minX, y: p.y - self.markup.frame.minY)
+            } else {
+                self.session.shelfOrigin = CGPoint(x: p.x - self.gripStart.x + self.screen.rect.minX,
+                                                   y: p.y - self.gripStart.y + self.screen.rect.minY)
+                self.session.onChange()
+            }
+        }
         refresh()
     }
 
@@ -48,7 +77,23 @@ final class OverlayView: NSView {
 
     func refresh() {
         let active = screenIndex == session.toolbarScreen
-        shelf.isHidden = !active || session.gesture != nil
+        shelf.isHidden = !active || session.gesture != nil || session.editing
+        let gestureKeepsTools: Bool
+        switch session.gesture {
+        case .draw, nil: gestureKeepsTools = true
+        default: gestureKeepsTools = false
+        }
+        markup.isHidden = !active || !session.editing || !gestureKeepsTools
+        if !markup.isHidden, let selection = session.validSelection {
+            let size = CGSize(width: min(MarkupShelf.naturalWidth, safeRect.width - 24), height: MarkupShelf.height)
+            var bar = toolbarFrame(selection: selection, visible: safeRect, size: size)
+            if let origin = session.shelfOrigin {
+                bar.origin = clamp(origin, to: CGRect(x: safeRect.minX + 12, y: safeRect.minY + 12,
+                    width: max(0, safeRect.width - size.width - 24), height: max(0, safeRect.height - size.height - 24)))
+            }
+            markup.frame = bar.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+            markup.refresh()
+        }
         if active && !shelf.isHidden {
             let shelfSize = ToolShelf.size(for: session.mode)
             let rect: CGRect
@@ -68,6 +113,9 @@ final class OverlayView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         drawTopDown(screen.image, in: context, rect: bounds)
+        if let asset = session.asset {
+            drawTopDown(asset.image, in: context, rect: asset.rect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY))
+        }
         let output = session.outputRect ?? (session.mode == .window ? nil : session.selection)
         let local = output?.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
         context.saveGState()
@@ -79,9 +127,16 @@ final class OverlayView: NSView {
         context.setFillColor(CGColor(srgbRed: 0.025, green: 0.04, blue: 0.08, alpha: 0.50))
         context.drawPath(using: .eoFill)
         context.restoreGState()
+        if session.editing, let output {
+            context.saveGState()
+            context.translateBy(x: -screen.rect.minX, y: -screen.rect.minY)
+            context.clip(to: output)
+            drawMarks(session.marks + (session.draft.map { [$0] } ?? []), in: context, sources: session.sources)
+            context.restoreGState()
+        }
         if let local, local.intersects(bounds) { drawSelection(local, in: context) }
         if screenIndex == session.toolbarScreen {
-            if let local, let output, session.mode != .display && session.mode != .window {
+            if let local, let output, session.editing || (session.mode != .display && session.mode != .window) {
                 drawDimensions(output, local: local)
             }
             if session.gesture == nil && (output == nil || session.hintOverride != nil) {
@@ -94,22 +149,22 @@ final class OverlayView: NSView {
         context.setStrokeColor(frameBlue.cgColor)
         context.setLineWidth(1.35)
         context.stroke(rect.insetBy(dx: 0.7, dy: 0.7))
-        guard session.mode != .window && session.mode != .display, session.validSelection != nil,
+        guard (session.editing || (session.mode != .window && session.mode != .display)), session.validSelection != nil,
               session.gesture == nil else { return }
         for handle in BoxHandle.allCases {
             let center = handle.point(in: rect)
-            let grip = CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)
-            NSColor.white.setFill()
-            let path = rounded(grip, 1.5)
+            let grip = CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)
+            glintBlue.setFill()
+            let path = NSBezierPath(ovalIn: grip)
             path.fill()
-            frameBlue.setStroke()
+            NSColor.white.setStroke()
             path.lineWidth = 1
             path.stroke()
         }
     }
 
     private func drawDimensions(_ rect: CGRect, local: CGRect) {
-        let scale = session.screens.filter { $0.rect.intersects(rect) }.map(\.scale).max() ?? 1
+        let scale = session.sources.filter { $0.rect.intersects(rect) }.map(\.scale).max() ?? 1
         let pixels = CGRect(x: rect.minX * scale, y: rect.minY * scale,
                             width: rect.width * scale, height: rect.height * scale).integral
         let text = "\(Int(pixels.width)) × \(Int(pixels.height))"
@@ -134,8 +189,9 @@ final class OverlayView: NSView {
             .font: NSFont.systemFont(ofSize: 12, weight: .medium)
         ]
         let size = (text as NSString).size(withAttributes: attrs)
-        let x = max(8, min(shelf.frame.midX - size.width / 2, bounds.width - size.width - 8))
-        let y = shelf.frame.minY > 31 ? shelf.frame.minY - 22 : shelf.frame.maxY + 6
+        let bar = session.editing ? markup.frame : shelf.frame
+        let x = max(8, min(bar.midX - size.width / 2, bounds.width - size.width - 8))
+        let y = bar.minY > 31 ? bar.minY - 22 : bar.maxY + 6
         (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
     }
 
@@ -151,11 +207,15 @@ final class OverlayView: NSView {
     override func cursorUpdate(with event: NSEvent) { updateCursor(event) }
 
     private func updateCursor(_ event: NSEvent) {
+        if !markup.isHidden && markup.frame.contains(convert(event.locationInWindow, from: nil)) {
+            NSCursor.arrow.set()
+            return
+        }
         if !shelf.isHidden && shelf.frame.contains(convert(event.locationInWindow, from: nil)) {
             NSCursor.arrow.set()
             return
         }
-        if session.mode == .window || session.mode == .display {
+        if !session.editing && (session.mode == .window || session.mode == .display) {
             NSCursor.pointingHand.set()
             return
         }
@@ -165,7 +225,7 @@ final class OverlayView: NSView {
             case .e, .w: NSCursor.resizeLeftRight.set(); return
             case .nw, .ne, .sw, .se: NSCursor.crosshair.set(); return
             case nil:
-                if selection.contains(point(event)) { NSCursor.openHand.set(); return }
+                if selection.contains(point(event)) && session.tool == nil { NSCursor.openHand.set(); return }
             }
         }
         NSCursor.crosshair.set()
@@ -180,12 +240,36 @@ final class OverlayView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
+        finishText(commit: true)
         window?.makeFirstResponder(self)
         session.begin(at: point(event), clicks: event.clickCount)
     }
     override func mouseDragged(with event: NSEvent) { session.drag(to: point(event)) }
     override func mouseUp(with event: NSEvent) { session.end(at: point(event)); updateCursor(event) }
     override func rightMouseDown(with event: NSEvent) { session.onCancel() }
+
+    func enterText(at point: CGPoint) {
+        finishText(commit: true)
+        let field = NSTextField()
+        field.placeholderString = "输入标注，回车确认"
+        field.font = .systemFont(ofSize: 14)
+        let x = min(max(8, point.x - screen.rect.minX), bounds.width - 208)
+        let y = min(max(8, point.y - screen.rect.minY), bounds.height - 34)
+        field.frame = CGRect(x: x, y: y, width: 200, height: 25)
+        field.delegate = self
+        textEntry = (field, point)
+        addSubview(field)
+        window?.makeFirstResponder(field)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) { finishText(commit: true) }
+
+    func finishText(commit: Bool) {
+        guard let (field, point) = textEntry else { return }
+        textEntry = nil
+        if commit { session.addText(field.stringValue, at: point) }
+        field.removeFromSuperview()
+    }
 
     private func point(_ event: NSEvent) -> CGPoint {
         let p = convert(event.locationInWindow, from: nil)

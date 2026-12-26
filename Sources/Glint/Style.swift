@@ -8,40 +8,7 @@ func rounded(_ r: CGRect, _ radius: CGFloat) -> NSBezierPath {
 }
 
 func glintGlyph(size: CGFloat, color: NSColor) -> NSImage {
-    let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { frame in
-        let unit = frame.width / 24
-        let path = NSBezierPath()
-        path.lineWidth = 1.75 * unit
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * unit, y: y * unit) }
-        path.move(to: p(8, 19))
-        path.line(to: p(5, 19))
-        path.curve(to: p(3, 17), controlPoint1: p(3.9, 19), controlPoint2: p(3, 18.1))
-        path.line(to: p(3, 13.5))
-        path.move(to: p(3, 9.5))
-        path.line(to: p(3, 6))
-        path.curve(to: p(5, 4), controlPoint1: p(3, 4.9), controlPoint2: p(3.9, 4))
-        path.line(to: p(8, 4))
-        path.move(to: p(13, 4))
-        path.line(to: p(16, 4))
-        path.curve(to: p(18, 6), controlPoint1: p(17.1, 4), controlPoint2: p(18, 4.9))
-        path.line(to: p(18, 9.5))
-        color.setStroke()
-        path.stroke()
-
-        let star = NSBezierPath()
-        star.move(to: p(16.5, 22))
-        star.curve(to: p(22, 16.5), controlPoint1: p(17.4, 18.2), controlPoint2: p(18.2, 17.4))
-        star.curve(to: p(16.5, 11), controlPoint1: p(18.2, 15.6), controlPoint2: p(17.4, 14.8))
-        star.curve(to: p(11, 16.5), controlPoint1: p(15.6, 14.8), controlPoint2: p(14.8, 15.6))
-        star.curve(to: p(16.5, 22), controlPoint1: p(14.8, 17.4), controlPoint2: p(15.6, 18.2))
-        star.close()
-        color.setFill()
-        star.fill()
-        return true
-    }
-    return image
+    GlintIcon.selected.template(size: size, color: color)
 }
 
 func symbol(_ name: String, _ label: String, size: CGFloat = 15) -> NSImage? {
@@ -52,6 +19,7 @@ func symbol(_ name: String, _ label: String, size: CGFloat = 15) -> NSImage? {
 final class ToolbarButton: NSButton {
     var chosen = false { didSet { needsDisplay = true } }
     var primary = false
+    var accent: NSColor?
     private var hover = false
     private var tracking: NSTrackingArea?
 
@@ -99,7 +67,7 @@ final class ToolbarButton: NSButton {
         rounded(bounds, 8).fill()
 
         let tint: NSColor = primary && isEnabled ? .white : chosen ? selectedColor :
-            (isEnabled ? .labelColor : .tertiaryLabelColor)
+            (isEnabled ? accent ?? .labelColor : .tertiaryLabelColor)
         let imageSize = image?.size ?? .zero
         let labelFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
         let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: tint]
