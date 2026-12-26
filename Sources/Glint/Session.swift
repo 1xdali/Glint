@@ -77,6 +77,7 @@ final class CaptureSession {
     var onText: (CGPoint, Int?) -> Void = { _, _ in }
     var onPin: () -> Void = {}
     var onRecognize: () -> Void = {}
+    var onScroll: () -> Void = {}
     var onAcquire: () -> Void = {}
     var onRecord: (NSView) -> Void = { _ in }
     var onScrollRecovery: ((CGImage) -> Void)?

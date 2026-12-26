@@ -285,6 +285,16 @@ enum DuotoneIcons {
             ctx.addLine(to: CGPoint(x: 10.0, y: 9.4))
             ctx.strokePath()
 
+        case "paintpalette":
+            let ring = CGRect(x: 2.75, y: 2.75, width: 14.5, height: 14.5)
+            ctx.fillEllipse(in: ring)
+            ctx.strokeEllipse(in: ring)
+            ctx.setFillColor(primary.cgColor)
+            for pt in [CGPoint(x: 7.2, y: 7.6), CGPoint(x: 12.6, y: 7.4), CGPoint(x: 7.6, y: 12.6)] {
+                ctx.fillEllipse(in: CGRect(x: pt.x - 1.2, y: pt.y - 1.2, width: 2.4, height: 2.4))
+            }
+            ctx.fillEllipse(in: CGRect(x: 11.4, y: 11.4, width: 2.6, height: 2.6))
+
         case "trash":
             let bin = CGPath(roundedRect: CGRect(x: 5.2, y: 6.2, width: 9.6, height: 10.4),
                              cornerWidth: 1.8, cornerHeight: 1.8, transform: nil)

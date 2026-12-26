@@ -89,6 +89,13 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     let actual = try #require(RowSignature(result))
     let expected = try #require(RowSignature(bitmap(width: 160, height: 230)))
     #expect(actual.values == expected.values)
+
+    // Verify upward scrolling also stitches cleanly
+    let upStitcher = ScrollStitcher()
+    #expect(upStitcher.append(bitmap(width: 160, height: 144, offset: 60)) == .first)
+    #expect(upStitcher.append(bitmap(width: 160, height: 144, offset: 20)) == .added(40))
+    let upResult = try #require(upStitcher.image())
+    #expect(upResult.height == 184)
 }
 
 @Test func filenameTokensAndExistingFilesArePreserved() throws {
@@ -117,11 +124,13 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     settings.setShortcut(Shortcut(code: 23, modifiers: 256, label: "5"), for: .display)
     settings.directory = URL(fileURLWithPath: "/tmp/glint-tests", isDirectory: true)
     settings.rule = "  Snap {date} "
+    settings.accent = .emerald
     let reloaded = Preferences(defaults)
     #expect(reloaded.shortcut(.capture) == capture)
     #expect(reloaded.shortcut(.display).display == "⌘5")
     #expect(reloaded.directory?.lastPathComponent == "glint-tests")
     #expect(reloaded.rule == "Snap {date}")
+    #expect(reloaded.accent == .emerald)
 }
 
 @Test @MainActor func visionReadsChineseAndEnglishFromGeneratedPixels() async throws {

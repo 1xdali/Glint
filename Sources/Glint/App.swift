@@ -206,6 +206,10 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 capture.onChange()
             }
         }
+        capture.onScroll = { [weak self, weak capture] in
+            guard let self, let capture, let rect = capture.validSelection else { return }
+            self.startScroll(rect, capture: capture, displays: displays, transform: transform, content: content)
+        }
         if #available(macOS 15, *) {
             capture.onRecord = { [weak self, weak capture] anchor in
                 guard let self, let capture else { return }
@@ -356,11 +360,15 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             session?.onChange()
             return
         }
-        let size = CGSize(width: 462, height: 46)
+        let size = CGSize(width: 472, height: 48)
         let placement = toolbarFrame(selection: rect, visible: display.visible, size: size)
+        let regionInDisplay = CGRect(x: rect.minX - display.rect.minX, y: rect.minY - display.rect.minY,
+                                     width: rect.width, height: rect.height)
         let controls = ScrollingCapture(frame: CGRect(origin: .zero, size: size),
                                         placement: transform.rect(placement), region: rect,
-                                        visible: transform.rect(display.visible)) { [weak self] completion in
+                                        visible: transform.rect(display.visible),
+                                        displayFrame: display.appKitFrame,
+                                        regionInDisplay: regionInDisplay) { [weak self] completion in
             guard let self else { return }
             self.scrolling = nil
             self.restoreSettings()

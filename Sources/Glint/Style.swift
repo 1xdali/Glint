@@ -1,7 +1,7 @@
 import AppKit
 
-let glintBlue = NSColor(srgbRed: 0.145, green: 0.388, blue: 0.922, alpha: 1)      // #2563EB
-let frameBlue = NSColor(srgbRed: 0.294, green: 0.639, blue: 1.0, alpha: 1)        // #4BA3FF
+var glintBlue: NSColor { GlintTheme.currentAccent.primary }
+var frameBlue: NSColor { GlintTheme.currentAccent.bright }
 let glintRed = NSColor(srgbRed: 0.910, green: 0.220, blue: 0.320, alpha: 1)       // #E83852
 let glintGreen = NSColor(name: nil) { appearance in
     appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -10,6 +10,9 @@ let glintGreen = NSColor(name: nil) { appearance in
 }
 
 enum GlintTheme {
+    static var currentAccent: GlintAccent {
+        UserDefaults.standard.string(forKey: "accent-color").flatMap(GlintAccent.init(rawValue:)) ?? .blue
+    }
     static let windowCanvas = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0.095, green: 0.102, blue: 0.122, alpha: 1)
@@ -212,7 +215,7 @@ final class ActionPillButton: NSButton {
                 border = GlintTheme.controlBorder
                 foreground = .tertiaryLabelColor
             } else {
-                let base = dark ? NSColor(srgbRed: 0.22, green: 0.48, blue: 0.98, alpha: 1) : glintBlue
+                let base = dark ? (glintBlue.blended(withFraction: 0.14, of: .white) ?? glintBlue) : glintBlue
                 fill = hover ? (base.blended(withFraction: 0.12, of: .black) ?? base) : base
                 border = NSColor.white.withAlphaComponent(dark ? 0.18 : 0.12)
                 foreground = .white
@@ -388,7 +391,7 @@ final class ToolbarButton: NSButton {
         if primary && !isEnabled {
             background = NSColor.labelColor.withAlphaComponent(0.06)
         } else if primary {
-            let base = dark ? NSColor(srgbRed: 0.20, green: 0.48, blue: 0.98, alpha: 1) : glintBlue
+            let base = dark ? (glintBlue.blended(withFraction: 0.14, of: .white) ?? glintBlue) : glintBlue
             background = hover ? (base.blended(withFraction: 0.14, of: .black) ?? base) : base
         } else if chosen {
             background = selectedColor.withAlphaComponent(hover ? 0.24 : (dark ? 0.22 : 0.14))

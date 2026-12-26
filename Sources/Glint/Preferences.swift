@@ -99,11 +99,60 @@ final class ShortcutRegistry {
     }
 }
 
+enum GlintAccent: String, CaseIterable {
+    case blue, indigo, emerald, amber, coral, graphite
+
+    var title: String {
+        switch self {
+        case .blue: return "海蓝"
+        case .indigo: return "靛紫"
+        case .emerald: return "翠绿"
+        case .amber: return "琥珀"
+        case .coral: return "珊瑚"
+        case .graphite: return "石墨"
+        }
+    }
+
+    var primary: NSColor {
+        switch self {
+        case .blue: return NSColor(srgbRed: 0.145, green: 0.388, blue: 0.922, alpha: 1)      // #2563EB
+        case .indigo: return NSColor(srgbRed: 0.388, green: 0.400, blue: 0.945, alpha: 1)    // #6366F1
+        case .emerald: return NSColor(srgbRed: 0.059, green: 0.620, blue: 0.431, alpha: 1)   // #0F9E6E
+        case .amber: return NSColor(srgbRed: 0.851, green: 0.467, blue: 0.024, alpha: 1)     // #D97706
+        case .coral: return NSColor(srgbRed: 0.882, green: 0.180, blue: 0.310, alpha: 1)     // #E12E4F
+        case .graphite: return NSColor(srgbRed: 0.322, green: 0.337, blue: 0.376, alpha: 1)  // #525660
+        }
+    }
+
+    var bright: NSColor {
+        switch self {
+        case .blue: return NSColor(srgbRed: 0.294, green: 0.639, blue: 1.0, alpha: 1)        // #4BA3FF
+        case .indigo: return NSColor(srgbRed: 0.545, green: 0.561, blue: 0.996, alpha: 1)    // #8B8FFE
+        case .emerald: return NSColor(srgbRed: 0.204, green: 0.827, blue: 0.600, alpha: 1)   // #34D399
+        case .amber: return NSColor(srgbRed: 0.984, green: 0.749, blue: 0.141, alpha: 1)     // #FBBF24
+        case .coral: return NSColor(srgbRed: 0.984, green: 0.443, blue: 0.522, alpha: 1)     // #FB7185
+        case .graphite: return NSColor(srgbRed: 0.631, green: 0.651, blue: 0.702, alpha: 1)  // #A1A6B3
+        }
+    }
+}
+
+extension Notification.Name {
+    static let glintAccentChanged = Notification.Name("org.glint.accent-changed")
+}
+
 final class Preferences {
     static let defaultRule = "Glint {date} {time}"
     private let defaults: UserDefaults
 
     init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    var accent: GlintAccent {
+        get { defaults.string(forKey: "accent-color").flatMap(GlintAccent.init(rawValue:)) ?? .blue }
+        set {
+            defaults.set(newValue.rawValue, forKey: "accent-color")
+            NotificationCenter.default.post(name: .glintAccentChanged, object: newValue)
+        }
+    }
 
     func shortcut(_ action: ShortcutAction) -> Shortcut {
         let key = "shortcut-\(action.rawValue)"

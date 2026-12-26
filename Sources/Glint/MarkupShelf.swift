@@ -47,7 +47,7 @@ private func crispTextToolImage() -> NSImage {
 
 /// Plush CleanShot X / macOS Sequoia frosted-glass floating annotation dock matching ToolShelf's premium feel.
 final class MarkupShelf: NSView {
-    static let naturalWidth: CGFloat = 716
+    static let naturalWidth: CGFloat = 749
     static let height: CGFloat = 48
     private let session: CaptureSession
     private let shell = NSView()
@@ -58,6 +58,7 @@ final class MarkupShelf: NSView {
     private var groups: [(HairlineView, CGFloat)] = []
     private var undoButton: ToolbarButton!
     private var redoButton: ToolbarButton!
+    private var scrollButton: ToolbarButton!
     private var recordButton: ToolbarButton!
 
     init(session: CaptureSession) {
@@ -103,8 +104,9 @@ final class MarkupShelf: NSView {
         x += 12
         _ = add("pin", "钉图", "钉在桌面 (I)", at: x, action: #selector(pin))
         _ = add("text.viewfinder", "识别文字", "识别并复制文字 (X)", at: x + 33, action: #selector(ocr))
-        recordButton = add("record.circle", "选区录屏", "选区录屏", at: x + 66, action: #selector(record))
-        x += 101
+        scrollButton = add("arrow.up.and.down.text.horizontal", "滚动长图", "滚动截长图", at: x + 66, action: #selector(scrollCapture))
+        recordButton = add("record.circle", "选区录屏", "选区录屏", at: x + 99, action: #selector(record))
+        x += 134
         divide(at: x + 4)
         x += 12
         undoButton = add("arrow.uturn.backward", "撤销", "撤销 (⌘Z)", at: x, action: #selector(undo))
@@ -154,6 +156,8 @@ final class MarkupShelf: NSView {
         undoButton.needsDisplay = true
         redoButton.isEnabled = session.canRedo
         redoButton.needsDisplay = true
+        scrollButton.isEnabled = session.asset == nil
+        scrollButton.needsDisplay = true
         if #available(macOS 15, *) {
             recordButton.isEnabled = session.asset == nil
         } else {
@@ -196,6 +200,7 @@ final class MarkupShelf: NSView {
     @objc private func redo() { session.redo() }
     @objc private func pin() { session.onPin() }
     @objc private func ocr() { session.onRecognize() }
+    @objc private func scrollCapture() { session.onScroll() }
     @objc private func save() { session.onCommit(true) }
     @objc private func cancel() { session.onCancel() }
     @objc private func copyImage() { session.onCommit(false) }

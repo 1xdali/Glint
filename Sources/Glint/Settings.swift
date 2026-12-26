@@ -5,7 +5,7 @@ import ServiceManagement
 final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private enum Layout {
         static let width: CGFloat = 524
-        static let height: CGFloat = 438
+        static let height: CGFloat = 492
         static let margin: CGFloat = 22
         static var innerWidth: CGFloat { width - margin * 2 }
     }
@@ -27,6 +27,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private var timeChip = MiniTokenChip(title: "{time}", target: nil, action: nil)
     private var example = NSTextField(labelWithString: "")
     private var monitor: Any?
+    private let accentSubtitle = NSTextField(labelWithString: "")
+    private var accentButtons: [AccentJewelButton] = []
     private let loginSwitch = NSSwitch()
     private let loginStatus = NSTextField(labelWithString: "")
     private let loginApproval = ActionPillButton(title: "打开设置…", style: .secondary)
@@ -178,66 +180,100 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         example.frame = CGRect(x: 122, y: 99, width: dateChip.frame.minX - 130, height: 15)
         storageCard.addSubview(example)
 
-        // 4. Compact Launch-at-Login Card
-        let loginCard = CraftCardView(frame: CGRect(x: Layout.margin, y: 334,
-                                                    width: Layout.innerWidth, height: 56))
-        content.addSubview(loginCard)
+        // 4. Unified Appearance & Startup Card
+        let systemCard = CraftCardView(frame: CGRect(x: Layout.margin, y: 334,
+                                                     width: Layout.innerWidth, height: 112))
+        content.addSubview(systemCard)
 
-        addMonochromeIcon("power", at: CGPoint(x: 16, y: 20), in: loginCard)
+        // Row A: Theme Accent Color
+        addMonochromeIcon("paintpalette", at: CGPoint(x: 16, y: 19), in: systemCard)
+        let accentTitle = NSTextField(labelWithString: "主题色")
+        accentTitle.font = .systemFont(ofSize: 13, weight: .medium)
+        accentTitle.frame = CGRect(x: 42, y: 11, width: 100, height: 17)
+        systemCard.addSubview(accentTitle)
+
+        accentSubtitle.font = .systemFont(ofSize: 11)
+        accentSubtitle.textColor = .secondaryLabelColor
+        accentSubtitle.frame = CGRect(x: 42, y: 30, width: 220, height: 15)
+        systemCard.addSubview(accentSubtitle)
+
+        let swatchSize: CGFloat = 24
+        let swatchGap: CGFloat = 4
+        let accents = GlintAccent.allCases
+        let totalSwatchW = CGFloat(accents.count) * swatchSize + CGFloat(accents.count - 1) * swatchGap
+        let swatchStartX = Layout.innerWidth - 16 - totalSwatchW
+        for (i, accent) in accents.enumerated() {
+            let btn = AccentJewelButton(accent: accent)
+            btn.tag = i
+            btn.target = self
+            btn.action = #selector(selectAccent(_:))
+            btn.frame = CGRect(x: swatchStartX + CGFloat(i) * (swatchSize + swatchGap),
+                               y: (56 - swatchSize) / 2, width: swatchSize, height: swatchSize)
+            systemCard.addSubview(btn)
+            accentButtons.append(btn)
+        }
+
+        // Inset Hairline
+        systemCard.addSubview(HairlineView(frame: CGRect(x: 16, y: 56, width: Layout.innerWidth - 32, height: 1)))
+
+        // Row B: Launch at Login
+        let loginY: CGFloat = 56
+        addMonochromeIcon("power", at: CGPoint(x: 16, y: loginY + 20), in: systemCard)
         let loginTitle = NSTextField(labelWithString: "登录时自动启动")
         loginTitle.font = .systemFont(ofSize: 13, weight: .medium)
-        loginTitle.frame = CGRect(x: 42, y: 11, width: 140, height: 17)
-        loginCard.addSubview(loginTitle)
+        loginTitle.frame = CGRect(x: 42, y: loginY + 11, width: 140, height: 17)
+        systemCard.addSubview(loginTitle)
 
         let loginSub = NSTextField(labelWithString: "静默驻留菜单栏，随时响应快捷键")
         loginSub.font = .systemFont(ofSize: 11)
         loginSub.textColor = .secondaryLabelColor
-        loginSub.frame = CGRect(x: 42, y: 30, width: 220, height: 15)
-        loginCard.addSubview(loginSub)
+        loginSub.frame = CGRect(x: 42, y: loginY + 30, width: 220, height: 15)
+        systemCard.addSubview(loginSub)
 
         loginSwitch.controlSize = .small
         loginSwitch.sizeToFit()
         loginSwitch.setFrameOrigin(CGPoint(x: Layout.innerWidth - 16 - loginSwitch.frame.width,
-                                           y: (56 - loginSwitch.frame.height) / 2))
+                                           y: loginY + (56 - loginSwitch.frame.height) / 2))
         loginSwitch.target = self
         loginSwitch.action = #selector(toggleLogin)
         loginSwitch.setAccessibilityLabel("登录时启动 Glint")
-        loginCard.addSubview(loginSwitch)
+        systemCard.addSubview(loginSwitch)
 
         loginApproval.target = self
         loginApproval.action = #selector(openLoginSettings)
         loginApproval.fontSize = 11.5
         loginApproval.cornerRadius = 6
-        loginApproval.frame = CGRect(x: loginSwitch.frame.minX - 88, y: 15, width: 78, height: 26)
-        loginCard.addSubview(loginApproval)
+        loginApproval.frame = CGRect(x: loginSwitch.frame.minX - 88, y: loginY + 15, width: 78, height: 26)
+        systemCard.addSubview(loginApproval)
 
         loginStatus.font = .systemFont(ofSize: 11)
         loginStatus.textColor = .secondaryLabelColor
         loginStatus.alignment = .right
-        loginStatus.frame = CGRect(x: 240, y: 20, width: loginApproval.frame.minX - 248, height: 16)
+        loginStatus.frame = CGRect(x: 240, y: loginY + 20, width: loginApproval.frame.minX - 248, height: 16)
         loginStatus.lineBreakMode = .byTruncatingTail
-        loginCard.addSubview(loginStatus)
+        systemCard.addSubview(loginStatus)
 
         // 5. Editorial Privacy & Version Footer
         if let shield = symbol("lock.shield", "", size: 11, weight: .medium) {
             let shieldView = NSImageView(image: shield)
             shieldView.contentTintColor = .secondaryLabelColor
-            shieldView.frame = CGRect(x: Layout.margin + 2, y: 408, width: 13, height: 13)
+            shieldView.frame = CGRect(x: Layout.margin + 2, y: 462, width: 13, height: 13)
             content.addSubview(shieldView)
         }
         let privacyNote = NSTextField(labelWithString: "100% 本地离线运行 · 无网络请求")
         privacyNote.font = .systemFont(ofSize: 11)
         privacyNote.textColor = .secondaryLabelColor
-        privacyNote.frame = CGRect(x: Layout.margin + 19, y: 406, width: 240, height: 16)
+        privacyNote.frame = CGRect(x: Layout.margin + 19, y: 460, width: 240, height: 16)
         content.addSubview(privacyNote)
 
         let buildMeta = NSTextField(labelWithString: "Glint \(Self.appVersion) (Build \(Self.appBuild))")
         buildMeta.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         buildMeta.textColor = .secondaryLabelColor
         buildMeta.alignment = .right
-        buildMeta.frame = CGRect(x: Layout.width - Layout.margin - 170, y: 406, width: 170, height: 16)
+        buildMeta.frame = CGRect(x: Layout.width - Layout.margin - 170, y: 460, width: 170, height: 16)
         content.addSubview(buildMeta)
 
+        refreshAccent()
         refreshShortcuts()
         refreshPermission()
         refreshLogin()
@@ -331,6 +367,27 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         }
         recording = nil
         refreshShortcuts()
+    }
+
+    private func refreshAccent() {
+        let current = preferences.accent
+        accentSubtitle.stringValue = "当前：\(current.title) · 选区与主按钮"
+        for btn in accentButtons {
+            btn.chosen = btn.accent == current
+        }
+        redrawTree(content)
+    }
+
+    @objc private func selectAccent(_ sender: NSButton) {
+        let accents = GlintAccent.allCases
+        guard accents.indices.contains(sender.tag) else { return }
+        preferences.accent = accents[sender.tag]
+        refreshAccent()
+    }
+
+    private func redrawTree(_ view: NSView) {
+        view.needsDisplay = true
+        for sub in view.subviews { redrawTree(sub) }
     }
 
     private func refreshLogin() {
@@ -690,6 +747,65 @@ private final class PermissionInlineLink: NSButton {
         dotColor.setFill()
         NSBezierPath(ovalIn: CGRect(x: startX, y: (bounds.height - 6) / 2, width: 6, height: 6)).fill()
         (label as NSString).draw(at: CGPoint(x: startX + 12, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+    }
+}
+
+private final class AccentJewelButton: NSButton {
+    let accent: GlintAccent
+    var chosen = false { didSet { needsDisplay = true } }
+    private var hover = false
+    private var tracking: NSTrackingArea?
+    override var isFlipped: Bool { true }
+
+    init(accent: GlintAccent) {
+        self.accent = accent
+        super.init(frame: .zero)
+        isBordered = false
+        toolTip = accent.title
+        setAccessibilityLabel("主题色 \(accent.title)")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let swatchColor = dark ? accent.bright : accent.primary
+        if chosen {
+            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.2, dy: 1.2))
+            swatchColor.withAlphaComponent(0.85).setStroke()
+            ring.lineWidth = 1.6
+            ring.stroke()
+        } else if hover {
+            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.2, dy: 1.2))
+            NSColor.labelColor.withAlphaComponent(0.22).setStroke()
+            ring.lineWidth = 1.2
+            ring.stroke()
+        }
+        let dot = bounds.insetBy(dx: 3.8, dy: 3.8)
+        swatchColor.setFill()
+        NSBezierPath(ovalIn: dot).fill()
+        if chosen {
+            let check = NSBezierPath()
+            check.move(to: CGPoint(x: dot.minX + 4.1, y: dot.midY + 0.2))
+            check.line(to: CGPoint(x: dot.minX + 6.8, y: dot.maxY - 4.4))
+            check.line(to: CGPoint(x: dot.maxX - 3.8, y: dot.minY + 4.6))
+            NSColor.white.setStroke()
+            check.lineWidth = 1.7
+            check.lineCapStyle = .round
+            check.lineJoinStyle = .round
+            check.stroke()
+        }
     }
 }
 

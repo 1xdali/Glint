@@ -98,7 +98,7 @@ enum Preview {
             session.selection = selection
             overlay.refresh()
             overlay.shelf.isHidden = true
-            let barRect = CGRect(x: 351, y: 526, width: 462, height: 46)
+            let barRect = CGRect(x: 341, y: 526, width: 472, height: 48)
             let scroll = ScrollingCapture(frame: CGRect(origin: .zero, size: barRect.size), placement: barRect,
                                           region: selection, visible: screen) { _ in }
             if let views = scroll.previewViews(image: backdrop) {
