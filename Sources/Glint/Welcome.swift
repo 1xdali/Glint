@@ -122,36 +122,35 @@ private final class WelcomeHeroCanvas: NSView {
             ctx.drawRadialGradient(grad, startCenter: center, startRadius: 8, endCenter: center, endRadius: 230, options: [])
         }
 
-        // Handcrafted Shottr-inspired ultra-light line-art icon constellation framing the canvas
-        let stroke = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.095 : 0.09)
+        // Handcrafted wireframe constellation using Glint's own Duotone toolbar & markup icons (zero SF Symbol mismatch!)
+        let stroke = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.11 : 0.10)
         let doodles: [(String, CGFloat, CGFloat, CGFloat, CGFloat)] = [
-            // Top-left & top-right airy constellation (avoiding traffic lights at top-left)
-            ("crop", 96, 46, 24, -14),
-            ("sparkles", 148, 30, 18, 12),
-            ("pencil.and.outline", 36, 102, 24, 18),
-            ("viewfinder", 76, 148, 22, -10),
-            ("camera", 424, 46, 26, 14),
-            ("arrow.up.right.square", 478, 92, 22, -16),
-            ("highlighter", 374, 34, 19, -8),
+            // Top-left & top-right constellation (avoiding traffic lights at top-left)
+            ("crop", 98, 44, 24, -14),
+            ("arrow.up.right", 150, 32, 20, 10),
+            ("pencil.tip", 36, 98, 24, 16),
+            ("t.square", 78, 146, 22, -10),
+            ("viewfinder", 424, 44, 24, 14),
+            ("square", 476, 94, 22, -14),
+            ("highlighter", 374, 34, 20, -8),
             ("macwindow", 448, 146, 22, 10),
-            // Bottom-left & bottom-right craft vignettes flanking the buttons
-            ("magnifyingglass", 32, 354, 26, -16),
-            ("scissors", 86, 376, 22, 14),
-            ("pin", 44, 404, 20, -22),
-            ("ruler", 140, 396, 20, 8),
-            ("doc.text.viewfinder", 386, 394, 20, -10),
-            ("record.circle", 436, 374, 22, 12),
-            ("eyedropper", 482, 352, 24, 22),
-            ("wand.and.stars", 476, 404, 20, -14)
+            // Bottom-left & bottom-right constellation flanking the action buttons (clear of footer text)
+            ("squareshape.split.3x3", 30, 354, 24, -14),
+            ("pin", 84, 366, 22, 16),
+            ("circle", 36, 404, 20, -18),
+            ("number.circle", 92, 406, 20, 8),
+            ("text.viewfinder", 426, 406, 20, -10),
+            ("record.circle", 436, 364, 22, 12),
+            ("arrow.up.and.down.text.horizontal", 486, 352, 24, 18),
+            ("display", 480, 404, 22, -12)
         ]
         for (name, x, y, sz, ang) in doodles {
-            guard let img = symbol(name, "", size: sz, weight: .ultraLight),
-                  let ctx = NSGraphicsContext.current?.cgContext else { continue }
+            guard let ctx = NSGraphicsContext.current?.cgContext else { continue }
             ctx.saveGState()
             ctx.translateBy(x: x, y: y)
             ctx.rotate(by: ang * .pi / 180)
-            drawTinted(img, in: CGRect(x: -img.size.width / 2, y: -img.size.height / 2,
-                                       width: img.size.width, height: img.size.height), color: stroke)
+            _ = DuotoneIcons.draw(name, in: CGRect(x: -sz / 2, y: -sz / 2, width: sz, height: sz),
+                                  primary: stroke, secondaryAlpha: 0)
             ctx.restoreGState()
         }
     }

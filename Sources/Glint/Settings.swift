@@ -85,7 +85,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 
         // 4. Appearance & Launch Card
         let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 334, width: L.inner, height: 112)); content.addSubview(sysCard)
-        sysCard.addSubview(DuotoneIconView(name: "paintpalette", frame: CGRect(x: 16, y: 19, width: 18, height: 18)))
+        sysCard.addSubview(DuotoneIconView(name: "paintpalette", tinted: true, frame: CGRect(x: 16, y: 19, width: 18, height: 18)))
         sysCard.addSubview(makeLabel("主题色", size: 13, weight: .medium, frame: CGRect(x: 42, y: 11, width: 100, height: 17)))
         accentSub.frame = CGRect(x: 42, y: 30, width: 220, height: 15); sysCard.addSubview(accentSub)
         let accents = GlintAccent.allCases, sx = L.inner - 16 - CGFloat(accents.count) * 28 + 4
@@ -106,15 +106,15 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         loginApproval.frame = CGRect(x: loginSwitch.frame.minX - 88, y: ly + 15, width: 78, height: 26); sysCard.addSubview(loginApproval)
         loginStatus.frame = CGRect(x: 240, y: ly + 20, width: loginApproval.frame.minX - 248, height: 16); loginStatus.lineBreakMode = .byTruncatingTail; sysCard.addSubview(loginStatus)
 
-        // 5. Footer (Privacy + Guide Link + Version)
+        // 5. Laser-aligned Footer (Privacy · Guide Link · Version)
         if let sh = symbol("lock.shield", "", size: 11, weight: .medium) {
-            let v = NSImageView(image: sh); v.contentTintColor = .secondaryLabelColor; v.frame = CGRect(x: L.m + 2, y: 462, width: 13, height: 13); content.addSubview(v)
+            let v = NSImageView(image: sh); v.contentTintColor = .secondaryLabelColor; v.frame = CGRect(x: L.m + 2, y: 461.5, width: 13, height: 13); content.addSubview(v)
         }
-        content.addSubview(makeLabel("100% 本地离线", size: 11, color: .secondaryLabelColor, frame: CGRect(x: L.m + 19, y: 460, width: 88, height: 16)))
+        content.addSubview(makeLabel("100% 本地离线", size: 11, color: .secondaryLabelColor, frame: CGRect(x: L.m + 18, y: 460, width: 82, height: 16)))
+        content.addSubview(makeLabel("·", size: 11, weight: .semibold, color: .tertiaryLabelColor, align: .center, frame: CGRect(x: L.m + 98, y: 460, width: 12, height: 16)))
 
-        let guideLink = ActionPillButton(title: "新手引导", symbol: "sparkles", style: .ghost, target: self, action: #selector(openGuide))
-        guideLink.fontSize = 11; guideLink.cornerRadius = 6
-        guideLink.frame = CGRect(x: L.m + 106, y: 456, width: 76, height: 22)
+        let guideLink = FooterLinkButton(title: "新手引导", target: self, action: #selector(openGuide))
+        guideLink.frame = CGRect(x: L.m + 110, y: 457, width: 68, height: 22)
         content.addSubview(guideLink)
 
         content.addSubview(makeLabel("Glint \(Self.appVersion) (Build \(Self.appBuild))", size: 11, color: .secondaryLabelColor, align: .right, mono: true, frame: CGRect(x: L.w - L.m - 170, y: 460, width: 170, height: 16)))
@@ -235,8 +235,18 @@ private extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
 private final class CraftCanvasView: NSView {
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
-        (GlintTheme.isDark(effectiveAppearance) ? NSColor(srgbRed: 0.082, green: 0.088, blue: 0.105, alpha: 1) : NSColor(srgbRed: 0.958, green: 0.962, blue: 0.972, alpha: 1)).setFill()
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        (dark ? NSColor(srgbRed: 0.082, green: 0.088, blue: 0.105, alpha: 1) : NSColor(srgbRed: 0.958, green: 0.962, blue: 0.972, alpha: 1)).setFill()
         bounds.fill()
+        // Subtle ambient accent halo behind the brand icon (echoing Welcome's studio craft)
+        if let ctx = NSGraphicsContext.current?.cgContext,
+           let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                 colors: [(dark ? frameBlue : glintBlue).withAlphaComponent(dark ? 0.10 : 0.055).cgColor,
+                                          (dark ? frameBlue : glintBlue).withAlphaComponent(0).cgColor] as CFArray,
+                                 locations: [0, 1]) {
+            let center = CGPoint(x: 43, y: 55)
+            ctx.drawRadialGradient(grad, startCenter: center, startRadius: 4, endCenter: center, endRadius: 150, options: [])
+        }
     }
 }
 
@@ -252,6 +262,11 @@ private final class CraftCardView: NSView {
             GlintTheme.cardFill.setFill(); s.fill(); NSGraphicsContext.restoreGraphicsState()
         } else { GlintTheme.cardFill.setFill(); s.fill() }
         GlintTheme.cardBorder.setStroke(); s.lineWidth = 1; s.stroke()
+        // Subtle 1px top specular highlight in Dark Mode (macOS Sequoia sculpted glass feel)
+        if dark {
+            NSColor.white.withAlphaComponent(0.06).setFill()
+            CGRect(x: 12, y: 1, width: bounds.width - 24, height: 0.8).fill()
+        }
     }
 }
 
@@ -321,8 +336,10 @@ private final class ShortcutBentoCard: HoverView {
             fill.setFill(); s.fill(); NSGraphicsContext.restoreGraphicsState()
         } else { fill.setFill(); s.fill() }
         border.setStroke(); s.lineWidth = isRecording ? 1.5 : 1; s.stroke()
+        if dark { NSColor.white.withAlphaComponent(0.06).setFill(); CGRect(x: 12, y: 1, width: bounds.width - 24, height: 0.8).fill() }
 
-        _ = DuotoneIcons.draw(iconName, in: CGRect(x: 14, y: 13.5, width: 18, height: 18), primary: isRecording ? accent : .labelColor, secondaryAlpha: 0.22)
+        _ = DuotoneIcons.draw(iconName, in: CGRect(x: 14, y: 13.5, width: 18, height: 18),
+                              primary: isRecording ? accent : .labelColor, secondaryAlpha: isRecording ? 0.28 : 0.18)
         (titleText as NSString).draw(at: CGPoint(x: 36, y: 13.5), withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor])
         ((hintText ?? subtitleText) as NSString).draw(at: CGPoint(x: 14, y: 34), withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: hintText != nil ? (isRecording ? accent : glintRed) : .secondaryLabelColor])
         if isRecording {
@@ -357,13 +374,39 @@ private final class PermissionInlineLink: HoverButton {
     var granted = false { didSet { needsDisplay = true } }
     init() { super.init(frame: .zero); isBordered = false }; required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
         let label = granted ? "屏幕录制已授权" : "开启屏幕录制 →"
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
-                                                    .foregroundColor: granted ? .secondaryLabelColor : (hover ? glintBlue : NSColor(srgbRed: 0.85, green: 0.48, blue: 0.08, alpha: 1))]
-        let sz = (label as NSString).size(withAttributes: attrs), sx = bounds.width - 12 - sz.width
-        (granted ? glintGreen : NSColor(srgbRed: 0.92, green: 0.56, blue: 0.12, alpha: 1)).setFill()
-        NSBezierPath(ovalIn: CGRect(x: sx, y: (bounds.height - 6) / 2, width: 6, height: 6)).fill()
-        (label as NSString).draw(at: CGPoint(x: sx + 12, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
+        let dotColor = granted ? glintGreen : NSColor(srgbRed: 0.92, green: 0.56, blue: 0.12, alpha: 1)
+        let textColor: NSColor = granted ? .secondaryLabelColor : (hover ? glintBlue : NSColor(srgbRed: 0.85, green: 0.48, blue: 0.08, alpha: 1))
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: textColor]
+        let sz = (label as NSString).size(withAttributes: attrs)
+        let pillW = sz.width + 26, pillRect = CGRect(x: bounds.width - pillW, y: 1, width: pillW, height: bounds.height - 2)
+        let pill = rounded(pillRect.insetBy(dx: 0.5, dy: 0.5), (bounds.height - 2) / 2)
+        (granted ? (dark ? NSColor.white.withAlphaComponent(0.05) : NSColor.black.withAlphaComponent(0.035))
+                 : dotColor.withAlphaComponent(dark ? 0.16 : 0.10)).setFill()
+        pill.fill()
+        (granted ? GlintTheme.cardBorder : dotColor.withAlphaComponent(0.32)).setStroke(); pill.lineWidth = 0.85; pill.stroke()
+        dotColor.setFill()
+        NSBezierPath(ovalIn: CGRect(x: pillRect.minX + 9, y: (bounds.height - 6) / 2, width: 6, height: 6)).fill()
+        (label as NSString).draw(at: CGPoint(x: pillRect.minX + 20, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
+    }
+}
+
+private final class FooterLinkButton: HoverButton {
+    init(title: String, target: AnyObject?, action: Selector?) {
+        super.init(frame: .zero); self.title = title; self.target = target; self.action = action; isBordered = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        let accent = GlintTheme.isDark(effectiveAppearance) ? frameBlue : glintBlue
+        if hover { accent.withAlphaComponent(0.10).setFill(); rounded(bounds, 5).fill() }
+        let fg: NSColor = hover ? accent : .secondaryLabelColor
+        if let sp = symbol("sparkles", "", size: 10.5, weight: .medium) {
+            drawTinted(sp, in: CGRect(x: 5, y: (bounds.height - sp.size.height) / 2, width: sp.size.width, height: sp.size.height), color: fg)
+        }
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: hover ? .medium : .regular), .foregroundColor: fg]
+        let sz = (title as NSString).size(withAttributes: attrs)
+        (title as NSString).draw(at: CGPoint(x: 19, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
     }
 }
 
@@ -377,7 +420,13 @@ private final class AccentJewelButton: HoverButton {
             let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.2, dy: 1.2))
             (chosen ? c.withAlphaComponent(0.85) : NSColor.labelColor.withAlphaComponent(0.22)).setStroke(); ring.lineWidth = chosen ? 1.6 : 1.2; ring.stroke()
         }
-        let d = bounds.insetBy(dx: 3.8, dy: 3.8); c.setFill(); NSBezierPath(ovalIn: d).fill()
+        let d = bounds.insetBy(dx: 3.8, dy: 3.8)
+        NSGraphicsContext.saveGraphicsState()
+        if chosen {
+            let sh = NSShadow(); sh.shadowOffset = CGSize(width: 0, height: -1); sh.shadowBlurRadius = 4; sh.shadowColor = c.withAlphaComponent(0.45); sh.set()
+        }
+        c.setFill(); NSBezierPath(ovalIn: d).fill()
+        NSGraphicsContext.restoreGraphicsState()
         if chosen {
             let ck = NSBezierPath(); ck.move(to: CGPoint(x: d.minX + 4.1, y: d.midY + 0.2)); ck.line(to: CGPoint(x: d.minX + 6.8, y: d.maxY - 4.4)); ck.line(to: CGPoint(x: d.maxX - 3.8, y: d.minY + 4.6))
             NSColor.white.setStroke(); ck.lineWidth = 1.7; ck.lineCapStyle = .round; ck.lineJoinStyle = .round; ck.stroke()
@@ -386,9 +435,13 @@ private final class AccentJewelButton: HoverButton {
 }
 
 private final class DuotoneIconView: NSView {
-    let name: String; override var isFlipped: Bool { true }
-    init(name: String, frame: CGRect) { self.name = name; super.init(frame: frame) }; required init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) { _ = DuotoneIcons.draw(name, in: bounds, primary: .secondaryLabelColor, secondaryAlpha: 0.22) }
+    let name: String, tinted: Bool; override var isFlipped: Bool { true }
+    init(name: String, tinted: Bool = false, frame: CGRect) { self.name = name; self.tinted = tinted; super.init(frame: frame) }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        let color: NSColor = tinted ? (GlintTheme.isDark(effectiveAppearance) ? frameBlue : glintBlue) : .secondaryLabelColor
+        _ = DuotoneIcons.draw(name, in: bounds, primary: color, secondaryAlpha: tinted ? 0.26 : 0.22)
+    }
 }
 
 private final class MiniTokenChip: HoverButton {

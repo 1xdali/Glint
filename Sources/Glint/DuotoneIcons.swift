@@ -62,8 +62,9 @@ enum DuotoneIcons {
             seg([(8.4, 13.6), (12.2, 13.6)])
         case "squareshape.split.3x3":
             rr(2.75, 2.75, 14.5, 14.5, 2.5, fill: false)
+            let baseA = primary.alphaComponent
             for (tx, ty, a) in [(5.2, 5.2, 0.85), (10.8, 5.2, 0.22), (5.2, 10.8, 0.22), (10.8, 10.8, 0.85)] as [(CGFloat, CGFloat, CGFloat)] {
-                ctx.setFillColor(primary.withAlphaComponent(a).cgColor); rr(tx, ty, 4.0, 4.0, 0.9, stroke: false)
+                ctx.setFillColor(primary.withAlphaComponent(a * baseA).cgColor); rr(tx, ty, 4.0, 4.0, 0.9, stroke: false)
             }
         case "rectangle.inset.filled":
             rr(2.75, 3.75, 14.5, 12.5, 2.4, fill: false)
