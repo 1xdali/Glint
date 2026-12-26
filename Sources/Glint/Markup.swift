@@ -35,13 +35,13 @@ enum MarkTool: String, CaseIterable {
     }
 
     var hasColor: Bool { self != .mosaic }
-    var hasWidth: Bool { self != .cover && self != .mosaic && self != .highlight }
+    var hasWidth: Bool { self != .cover && self != .highlight }
 
     var defaultColor: NSColor {
         switch self {
-        case .cover: return NSColor(srgbRed: 0.11, green: 0.12, blue: 0.16, alpha: 1)
-        case .highlight: return NSColor(srgbRed: 1, green: 0.82, blue: 0.12, alpha: 1)
-        default: return NSColor(srgbRed: 0.92, green: 0.23, blue: 0.32, alpha: 1)
+        case .cover: return NSColor(srgbRed: 0.12, green: 0.14, blue: 0.16, alpha: 1)
+        case .highlight: return NSColor(srgbRed: 1, green: 0.78, blue: 0.04, alpha: 1)
+        default: return NSColor(srgbRed: 0.96, green: 0.29, blue: 0.27, alpha: 1)
         }
     }
 }
@@ -66,30 +66,45 @@ struct Mark {
         switch tool {
         case .rectangle: context.stroke(rect)
         case .ellipse: context.strokeEllipse(in: rect)
-        case .line, .arrow, .pen:
+        case .line, .arrow:
             context.move(to: start)
             for point in points.dropFirst() { context.addLine(to: point) }
             if tool == .arrow {
                 let length = hypot(end.x - start.x, end.y - start.y)
                 let angle = atan2(end.y - start.y, end.x - start.x)
-                let head = min(length * 0.55, max(9, width * 4))
+                let head = min(length * 0.55, max(10, width * 4.2))
                 for edge in [angle - .pi / 6, angle + .pi / 6] {
                     context.move(to: end)
                     context.addLine(to: CGPoint(x: end.x - cos(edge) * head, y: end.y - sin(edge) * head))
                 }
             }
-            if tool == .pen && points.allSatisfy({ $0 == start }) {
+            context.strokePath()
+        case .pen:
+            if points.allSatisfy({ $0 == start }) {
                 context.fillEllipse(in: CGRect(x: start.x - width / 2, y: start.y - width / 2,
                                                width: width, height: width))
+            } else if points.count < 3 {
+                context.move(to: start)
+                for point in points.dropFirst() { context.addLine(to: point) }
+                context.strokePath()
+            } else {
+                context.move(to: start)
+                for i in 1..<(points.count - 1) {
+                    let mid = CGPoint(x: (points[i].x + points[i + 1].x) / 2,
+                                      y: (points[i].y + points[i + 1].y) / 2)
+                    context.addQuadCurve(to: mid, control: points[i])
+                }
+                context.addLine(to: end)
+                context.strokePath()
             }
-            context.strokePath()
         case .cover: context.fill(rect)
         case .highlight:
             context.setAlpha(0.36)
             context.fill(rect)
         case .mosaic:
             guard rect.width > 0, rect.height > 0 else { return }
-            let w = max(1, Int(rect.width / 14)), h = max(1, Int(rect.height / 14))
+            let block: CGFloat = width < 2 ? 9 : width > 4 ? 22 : 14
+            let w = max(1, Int(rect.width / block)), h = max(1, Int(rect.height / block))
             guard let sample = makeBitmap(width: w, height: h) else { return }
             sample.translateBy(x: 0, y: CGFloat(h))
             sample.scaleBy(x: CGFloat(w) / rect.width, y: -CGFloat(h) / rect.height)

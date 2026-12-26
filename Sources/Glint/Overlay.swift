@@ -40,6 +40,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     let safeRect: CGRect
     let shelf: ToolShelf
     let markup: MarkupShelf
+    let optionsBar: MarkupOptionsBar
     private var gripStart: CGPoint = .zero
     private var textEntry: (NSTextField, CGPoint)?
     var isEnteringText: Bool { textEntry != nil }
@@ -56,9 +57,11 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         self.safeRect = safeRect
         shelf = ToolShelf(session: session)
         markup = MarkupShelf(session: session)
+        optionsBar = MarkupOptionsBar(session: session)
         super.init(frame: CGRect(origin: .zero, size: session.screens[screenIndex].rect.size))
         addSubview(shelf)
         addSubview(markup)
+        addSubview(optionsBar)
         markup.configureGrip { [weak self] location, start in
             guard let self else { return }
             let p = self.convert(location, from: nil)
@@ -92,7 +95,25 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                     width: max(0, safeRect.width - size.width - 24), height: max(0, safeRect.height - size.height - 24)))
             }
             markup.frame = bar.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+            markup.layoutSubtreeIfNeeded()
             markup.refresh()
+        }
+        if !markup.isHidden, let tool = session.tool, tool.hasWidth || tool.hasColor {
+            let width = optionsBar.preferredWidth(for: tool)
+            let height = MarkupOptionsBar.totalHeight
+            let visible = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+            let anchorX = markup.frame.minX + (markup.activeToolMidX() ?? 60)
+            let subX = min(max(visible.minX + 12, markup.frame.minX), visible.maxX - width - 12)
+            let belowY = markup.frame.maxY + 4
+            let placeBelow = belowY + height <= visible.maxY - 8
+            let subY = placeBelow ? belowY : markup.frame.minY - height - 4
+            optionsBar.isHidden = false
+            optionsBar.pointsUp = placeBelow
+            optionsBar.frame = CGRect(x: subX, y: subY, width: width, height: height)
+            optionsBar.caretX = anchorX - subX
+            optionsBar.refresh()
+        } else {
+            optionsBar.isHidden = true
         }
         if active && !shelf.isHidden {
             let shelfSize = ToolShelf.size(for: session.mode)
@@ -231,6 +252,10 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     private func updateCursor(_ event: NSEvent) {
         if !markup.isHidden && markup.frame.contains(convert(event.locationInWindow, from: nil)) {
+            NSCursor.arrow.set()
+            return
+        }
+        if !optionsBar.isHidden && optionsBar.frame.contains(convert(event.locationInWindow, from: nil)) {
             NSCursor.arrow.set()
             return
         }

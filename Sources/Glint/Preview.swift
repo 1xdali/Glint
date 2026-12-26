@@ -29,16 +29,19 @@ enum Preview {
             session.selection = nil
             overlay.refresh()
             try save(overlay, appearance: appearance, to: directory.appendingPathComponent("entry-\(suffix).png"))
-            session.selection = CGRect(x: 205, y: 123, width: 665, height: 392)
+            session.selection = CGRect(x: 205, y: 112, width: 665, height: 382)
+            session.tool = .arrow
+            session.ink[.arrow] = NSColor(srgbRed: 0.20, green: 0.44, blue: 1.00, alpha: 1)
             session.marks = [
                 Mark(tool: .rectangle, points: [CGPoint(x: 227, y: 236), CGPoint(x: 449, y: 423)],
                      color: MarkTool.rectangle.defaultColor, width: 3),
-                Mark(tool: .arrow, points: [CGPoint(x: 665, y: 484), CGPoint(x: 570, y: 417)],
-                     color: MarkTool.arrow.defaultColor, width: 3),
-                Mark(tool: .number, points: [CGPoint(x: 638, y: 478)], color: glintBlue, width: 3, label: "1")
+                Mark(tool: .arrow, points: [CGPoint(x: 665, y: 472), CGPoint(x: 570, y: 405)],
+                     color: NSColor(srgbRed: 0.20, green: 0.44, blue: 1.00, alpha: 1), width: 3),
+                Mark(tool: .number, points: [CGPoint(x: 638, y: 466)], color: glintBlue, width: 3, label: "1")
             ]
             overlay.refresh()
             try save(overlay, appearance: appearance, to: directory.appendingPathComponent("selection-\(suffix).png"))
+            session.tool = nil
             if appearance == .aqua {
                 for mode in [CaptureMode.window, .display, .scroll, .ocr] {
                     session.activate(mode)
