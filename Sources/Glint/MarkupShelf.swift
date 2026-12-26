@@ -49,7 +49,7 @@ private func crispTextToolImage() -> NSImage {
 }
 
 final class MarkupShelf: NSView {
-    static let naturalWidth: CGFloat = 656
+    static let naturalWidth: CGFloat = 688
     static let height: CGFloat = 44
     private let session: CaptureSession
     private let shell = NSView()
@@ -59,6 +59,7 @@ final class MarkupShelf: NSView {
     private var tools: [ToolbarButton] = []
     private var groups: [(HairlineView, CGFloat)] = []
     private var undoButton: ToolbarButton!
+    private var redoButton: ToolbarButton!
     private var recordButton: ToolbarButton!
 
     init(session: CaptureSession) {
@@ -109,10 +110,11 @@ final class MarkupShelf: NSView {
         divide(at: x + 4)
         x += 12
         undoButton = add("arrow.uturn.backward", "撤销", "撤销标注  ⌘Z", at: x, action: #selector(undo))
-        _ = add("arrow.down.to.line", "保存", "保存 PNG  ⌘S", at: x + 34, action: #selector(save))
-        let cancel = add("xmark", "取消", "取消  Esc", at: x + 68, action: #selector(cancel))
+        redoButton = add("arrow.uturn.forward", "重做", "重做标注  ⇧⌘Z", at: x + 32, action: #selector(redo))
+        _ = add("arrow.down.to.line", "保存", "保存 PNG  ⌘S", at: x + 66, action: #selector(save))
+        let cancel = add("xmark", "取消", "取消  Esc", at: x + 100, action: #selector(cancel))
         cancel.accent = NSColor(srgbRed: 0.94, green: 0.30, blue: 0.30, alpha: 1)
-        let done = add("checkmark", "复制完成", "复制并退出  ↩ / ⌘C", at: x + 102, action: #selector(copyImage))
+        let done = add("checkmark", "复制完成", "复制并退出  ↩ / ⌘C", at: x + 134, action: #selector(copyImage))
         done.accent = NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 ? NSColor(srgbRed: 0.24, green: 0.84, blue: 0.50, alpha: 1)
@@ -151,6 +153,8 @@ final class MarkupShelf: NSView {
         for (button, tool) in zip(tools, MarkTool.allCases) { button.chosen = session.tool == tool }
         undoButton.isEnabled = !session.marks.isEmpty
         undoButton.needsDisplay = true
+        redoButton.isEnabled = session.canRedo
+        redoButton.needsDisplay = true
         if #available(macOS 15, *) {
             recordButton.isEnabled = session.asset == nil
         } else {
@@ -190,6 +194,7 @@ final class MarkupShelf: NSView {
     }
 
     @objc private func undo() { session.undo() }
+    @objc private func redo() { session.redo() }
     @objc private func pin() { session.onPin() }
     @objc private func ocr() { session.onRecognize() }
     @objc private func save() { session.onCommit(true) }

@@ -45,6 +45,7 @@ final class CaptureSession {
         case move(CGPoint, CGRect)
         case resize(CGPoint, CGRect, BoxHandle)
         case draw
+        case moveMark(Int, CGPoint, Mark)
     }
 
     let screens: [ScreenFrame]
@@ -63,6 +64,8 @@ final class CaptureSession {
     var hintOverride: String?
     var asset: ScreenFrame?
     var marks: [Mark] = []
+    private(set) var redoStack: [Mark] = []
+    var selectedMarkIndex: Int?
     var draft: Mark?
     var tool: MarkTool?
     var ink: [MarkTool: NSColor] = [:]
@@ -79,10 +82,12 @@ final class CaptureSession {
         validSelection != nil && (asset != nil || mode == .region)
     }
 
+    var canRedo: Bool { !redoStack.isEmpty }
     var sources: [ScreenFrame] { asset.map { [$0] } ?? screens }
 
     func use(_ tool: MarkTool) {
         self.tool = self.tool == tool ? nil : tool
+        selectedMarkIndex = nil
         onChange()
     }
 
@@ -90,6 +95,7 @@ final class CaptureSession {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         marks.append(makeMark(.text, at: point, label: text))
+        redoStack.removeAll()
         onChange()
     }
 
@@ -105,7 +111,26 @@ final class CaptureSession {
     }
 
     func undo() {
-        if !marks.isEmpty { marks.removeLast(); onChange() }
+        guard let last = marks.popLast() else { return }
+        redoStack.append(last)
+        selectedMarkIndex = nil
+        onChange()
+    }
+
+    func redo() {
+        guard let restored = redoStack.popLast() else { return }
+        marks.append(restored)
+        selectedMarkIndex = nil
+        onChange()
+    }
+
+    func deleteSelectedMark() -> Bool {
+        guard let index = selectedMarkIndex, marks.indices.contains(index) else { return false }
+        let removed = marks.remove(at: index)
+        redoStack.append(removed)
+        selectedMarkIndex = nil
+        onChange()
+        return true
     }
 
     init(screens: [ScreenFrame], windows: [WindowTarget] = [], pointer: CGPoint) {
@@ -135,7 +160,7 @@ final class CaptureSession {
         } else if mode == .display, let index = screens.firstIndex(where: { $0.rect.contains(point) }) {
             toolbarScreen = index
         }
-        if outputRect == nil || mode == .display || mode == .window { onChange() }
+        if outputRect == nil || mode == .display || mode == .window || !editing { onChange() }
     }
 
     func transferPointer(_ point: CGPoint) {
@@ -167,28 +192,39 @@ final class CaptureSession {
                 return
             }
             if let handle = BoxHandle.hit(point, in: rect) {
+                selectedMarkIndex = nil
                 gesture = .resize(point, rect, handle)
                 return
             }
             if rect.contains(point) {
                 if let tool {
+                    selectedMarkIndex = nil
                     if tool == .text { onText(point); return }
                     if tool == .number {
                         marks.append(makeMark(.number, at: point,
                                               label: String(marks.filter { $0.tool == .number }.count + 1)))
+                        redoStack.removeAll()
                         onChange()
                         return
                     }
                     draft = makeMark(tool, at: point)
                     gesture = .draw
+                } else if let hitIndex = marks.indices.reversed().first(where: { marks[$0].hitTest(point) }) {
+                    selectedMarkIndex = hitIndex
+                    gesture = .moveMark(hitIndex, point, marks[hitIndex])
+                    onChange()
                 } else {
+                    selectedMarkIndex = nil
                     gesture = .move(point, rect)
+                    onChange()
                 }
                 return
             }
         }
         if asset != nil { return }
         marks.removeAll()
+        redoStack.removeAll()
+        selectedMarkIndex = nil
         tool = nil
         shelfOrigin = nil
         selection = nil
@@ -196,21 +232,41 @@ final class CaptureSession {
         onChange()
     }
 
-    func drag(to point: CGPoint) {
+    func drag(to point: CGPoint, shift: Bool = false) {
         let bounds = asset?.rect ?? bounds
         let point = clamp(point, to: bounds)
+        hoverPoint = point
         switch gesture {
         case let .select(start):
-            selection = spanning(start, point)
+            let constrained = shift ? constrainSquare(from: start, to: point) : point
+            selection = spanning(start, clamp(constrained, to: bounds))
         case let .move(start, original):
             selection = moved(original, by: delta(from: start, to: point), within: bounds)
         case let .resize(start, original, handle):
             selection = handle.resize(original, by: delta(from: start, to: point), within: bounds)
+        case let .moveMark(index, start, original):
+            guard marks.indices.contains(index) else { return }
+            marks[index] = original.translated(by: delta(from: start, to: point))
         case .draw:
             guard let selection, var draft else { return }
-            let end = clamp(point, to: selection)
-            if draft.tool == .pen { draft.points.append(end) }
-            else { draft.points[1] = end }
+            let raw = clamp(point, to: selection)
+            if draft.tool == .pen {
+                if let last = draft.points.last, hypot(raw.x - last.x, raw.y - last.y) >= 1.5 {
+                    draft.points.append(raw)
+                }
+            } else if let origin = draft.points.first {
+                let target: CGPoint
+                if shift {
+                    switch draft.tool {
+                    case .rectangle, .ellipse: target = clamp(constrainSquare(from: origin, to: raw), to: selection)
+                    case .line, .arrow: target = clamp(constrainAngle(from: origin, to: raw), to: selection)
+                    default: target = raw
+                    }
+                } else {
+                    target = raw
+                }
+                draft.points[1] = target
+            }
             self.draft = draft
         case nil:
             return
@@ -219,11 +275,14 @@ final class CaptureSession {
         onChange()
     }
 
-    func end(at point: CGPoint) {
+    func end(at point: CGPoint, shift: Bool = false) {
         guard gesture != nil else { return }
-        drag(to: point)
+        drag(to: point, shift: shift)
         if let draft {
-            if draft.tool == .pen || draft.points.first != draft.points.last { marks.append(draft) }
+            if draft.tool == .pen || draft.points.first != draft.points.last {
+                marks.append(draft)
+                redoStack.removeAll()
+            }
             self.draft = nil
         }
         selection = validSelection
@@ -234,6 +293,8 @@ final class CaptureSession {
     func activate(_ mode: CaptureMode) {
         hintOverride = nil
         marks.removeAll()
+        redoStack.removeAll()
+        selectedMarkIndex = nil
         draft = nil
         tool = nil
         asset = nil
@@ -243,6 +304,32 @@ final class CaptureSession {
         pinnedWindow = false
         hover(at: hoverPoint)
         onChange()
+    }
+
+    /// Samples the sRGB hex color under the given global point (for pixel loupe & quick color copy).
+    func sampleHex(at point: CGPoint) -> String? {
+        guard let screen = screens.first(where: { $0.rect.contains(point) }) else { return nil }
+        let px = Int((point.x - screen.rect.minX) * screen.scale)
+        let py = Int((point.y - screen.rect.minY) * screen.scale)
+        guard px >= 0, py >= 0, px < screen.image.width, py < screen.image.height,
+              let crop = screen.image.cropping(to: CGRect(x: px, y: py, width: 1, height: 1)),
+              let ctx = makeBitmap(width: 1, height: 1), let data = ctx.data else { return nil }
+        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let b = data.assumingMemoryBound(to: UInt8.self)
+        return String(format: "#%02X%02X%02X", b[0], b[1], b[2])
+    }
+
+    private func constrainSquare(from start: CGPoint, to end: CGPoint) -> CGPoint {
+        let dx = end.x - start.x, dy = end.y - start.y
+        let side = max(abs(dx), abs(dy))
+        return CGPoint(x: start.x + (dx < 0 ? -side : side), y: start.y + (dy < 0 ? -side : side))
+    }
+
+    private func constrainAngle(from start: CGPoint, to end: CGPoint) -> CGPoint {
+        let dx = end.x - start.x, dy = end.y - start.y
+        let dist = hypot(dx, dy)
+        let snapped = (atan2(dy, dx) / (.pi / 4)).rounded() * (.pi / 4)
+        return CGPoint(x: start.x + cos(snapped) * dist, y: start.y + sin(snapped) * dist)
     }
 
     private func delta(from a: CGPoint, to b: CGPoint) -> CGPoint {

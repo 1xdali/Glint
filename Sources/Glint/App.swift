@@ -17,7 +17,8 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     private var session: CaptureSession?
     private var scrolling: ScrollingCapture?
     private var ocr: OCRWindow?
-    private var pinned: NSPanel?
+    private var pinned: PinWindow?
+    private var toast: ToastHUD?
     private var guide: Welcome?
     private var movies: [MovieReview] = []
     private var recording: AnyObject?
@@ -237,8 +238,11 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             [weak capture] event in
             guard let capture else { return }
             let p = transform.point(NSEvent.mouseLocation)
-            if capture.gesture != nil, event.type == .leftMouseDragged { capture.drag(to: p) }
-            else { capture.transferPointer(p) }
+            if capture.gesture != nil, event.type == .leftMouseDragged {
+                capture.drag(to: p, shift: event.modifierFlags.contains(.shift))
+            } else {
+                capture.transferPointer(p)
+            }
         }
         NSCursor.crosshair.set()
     }
@@ -396,21 +400,13 @@ final class GlintApp: NSObject, NSApplicationDelegate {
 
     private func pin(_ image: CGImage) {
         pinned?.close()
-        let factor = min(1, 640 / CGFloat(image.width), 520 / CGFloat(image.height))
-        let size = CGSize(width: CGFloat(image.width) * factor, height: CGFloat(image.height) * factor)
-        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .utilityWindow],
-                            backing: .buffered, defer: false)
-        panel.title = "Glint"
-        panel.isReleasedWhenClosed = false
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = true
-        let view = NSImageView(image: NSImage(cgImage: image, size: size))
-        view.imageScaling = .scaleProportionallyUpOrDown
-        panel.contentView = view
-        panel.center()
-        panel.orderFrontRegardless()
-        pinned = panel
+        let window = PinWindow(image: image, onCopy: { [weak self] img in
+            _ = try? self?.publish(img, save: false)
+        }, onSave: { [weak self] img in
+            _ = try? self?.publish(img, save: true)
+        })
+        window.show()
+        pinned = window
     }
 
     private func showGuide() {
@@ -550,7 +546,15 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             NSPasteboard.general.clearContents()
             guard NSPasteboard.general.setData(data, forType: .png) else { throw CaptureError.output }
         }
+        showToast(save ? "已保存 PNG" : "已复制到剪贴板")
         return true
+    }
+
+    private func showToast(_ message: String) {
+        toast?.dismiss()
+        let hud = ToastHUD(message: message)
+        hud.show()
+        toast = hud
     }
 
     private func showPermission() {

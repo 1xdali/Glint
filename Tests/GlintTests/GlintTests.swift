@@ -273,3 +273,37 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(requests == 2)
     #expect(results == [true])
 }
+
+@Test func redoShiftConstrainMarkMoveDeleteAndHexSample() throws {
+    let rect = CGRect(x: 0, y: 0, width: 200, height: 160)
+    let session = CaptureSession(screens: [ScreenFrame(rect: rect, image: bitmap(width: 200, height: 160))],
+                                 pointer: CGPoint(x: 20, y: 20))
+    session.begin(at: CGPoint(x: 10, y: 10), clicks: 1)
+    session.end(at: CGPoint(x: 190, y: 150))
+    session.use(.rectangle)
+    session.begin(at: CGPoint(x: 30, y: 30), clicks: 1)
+    session.end(at: CGPoint(x: 90, y: 60), shift: true)
+    let rectMark = try #require(session.marks.first)
+    let box = spanning(rectMark.points[0], rectMark.points[1])
+    #expect(abs(box.width - box.height) < 0.01)
+
+    // Undo & Redo
+    session.undo()
+    #expect(session.marks.isEmpty)
+    #expect(session.canRedo)
+    session.redo()
+    #expect(session.marks.count == 1)
+
+    // Select, move, and delete existing mark when tool == nil
+    session.use(.rectangle) // deselect tool
+    session.begin(at: CGPoint(x: 30, y: 45), clicks: 1)
+    #expect(session.selectedMarkIndex == 0)
+    session.end(at: CGPoint(x: 45, y: 55))
+    #expect(session.marks[0].points[0] == CGPoint(x: 45, y: 40))
+    #expect(session.deleteSelectedMark())
+    #expect(session.marks.isEmpty)
+
+    // Pixel hex sampling
+    let hex = try #require(session.sampleHex(at: CGPoint(x: 40, y: 40)))
+    #expect(hex.hasPrefix("#") && hex.count == 7)
+}

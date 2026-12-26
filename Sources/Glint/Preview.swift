@@ -15,7 +15,7 @@ enum Preview {
         let fixture = UserDefaults(suiteName: suite)!
         defer { fixture.removePersistentDomain(forName: suite) }
         let preferences = Preferences(fixture)
-        let settings = SettingsController(preferences: preferences)
+        let settings = SettingsController(preferences: preferences, permissionCheck: { true })
         let welcome = Welcome(shortcut: "⇧⌘A", access: { false }) { _ in }
         let authorizedWelcome = Welcome(shortcut: "⇧⌘A", access: { true }) { _ in }
         let record = RecordSetup { _ in }
