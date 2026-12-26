@@ -60,12 +60,19 @@ enum MarkHandle: Equatable {
     case nw, ne, sw, se
 }
 
+enum TextStyle: Int, CaseIterable {
+    case plain = 0
+    case filled = 1
+    case outlined = 2
+}
+
 struct Mark {
     let tool: MarkTool
     var points: [CGPoint]
     let color: NSColor
     let width: CGFloat
     var label = ""
+    var textStyle: TextStyle = .plain
 
     var boundingBox: CGRect {
         guard let first = points.first else { return .zero }
@@ -239,15 +246,41 @@ struct Mark {
                 (label as NSString).draw(at: CGPoint(x: start.x - size.width / 2, y: start.y - size.height / 2),
                                          withAttributes: attrs)
             } else {
-                let shadow = NSShadow()
-                shadow.shadowOffset = CGSize(width: 0, height: -1)
-                shadow.shadowBlurRadius = 3
-                shadow.shadowColor = NSColor.black.withAlphaComponent(0.36)
-                (label as NSString).draw(at: start, withAttributes: [
-                    .font: NSFont.systemFont(ofSize: MarkTool.textFontSize(for: width), weight: .semibold),
-                    .foregroundColor: color,
-                    .shadow: shadow
-                ])
+                let font = NSFont.systemFont(ofSize: MarkTool.textFontSize(for: width), weight: .semibold)
+                let rect = (label as NSString).boundingRect(
+                    with: CGSize(width: 1200, height: 1200),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: [.font: font]
+                )
+                switch textStyle {
+                case .plain:
+                    let shadow = NSShadow()
+                    shadow.shadowOffset = CGSize(width: 0, height: -1)
+                    shadow.shadowBlurRadius = 2.5
+                    shadow.shadowColor = NSColor.black.withAlphaComponent(0.32)
+                    (label as NSString).draw(at: start, withAttributes: [
+                        .font: font, .foregroundColor: color, .shadow: shadow
+                    ])
+                case .filled:
+                    let pill = CGRect(x: start.x - 8, y: start.y - 4,
+                                      width: ceil(rect.width) + 16, height: ceil(rect.height) + 8)
+                    color.setFill()
+                    rounded(pill, 6).fill()
+                    let rgb = color.usingColorSpace(.sRGB)
+                    let lum = rgb.map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent } ?? 0.5
+                    let fg: NSColor = lum > 0.72 ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 1) : .white
+                    (label as NSString).draw(at: start, withAttributes: [.font: font, .foregroundColor: fg])
+                case .outlined:
+                    let rgb = color.usingColorSpace(.sRGB)
+                    let lum = rgb.map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent } ?? 0.5
+                    let strokeColor: NSColor = lum > 0.72 ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 0.95) : .white
+                    (label as NSString).draw(at: start, withAttributes: [
+                        .font: font,
+                        .foregroundColor: color,
+                        .strokeColor: strokeColor,
+                        .strokeWidth: -3.2
+                    ])
+                }
             }
         }
     }

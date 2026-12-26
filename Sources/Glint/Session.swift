@@ -72,6 +72,7 @@ final class CaptureSession {
     var tool: MarkTool?
     var ink: [MarkTool: NSColor] = [:]
     var thickness: CGFloat = 3
+    var textStyle: TextStyle = .plain
     var shelfOrigin: CGPoint?
     var onText: (CGPoint, Int?) -> Void = { _, _ in }
     var onPin: () -> Void = {}
@@ -112,7 +113,8 @@ final class CaptureSession {
         if let idx = selectedMarkIndex, marks.indices.contains(idx) {
             recordSnapshot(marks)
             let old = marks[idx]
-            marks[idx] = Mark(tool: old.tool, points: old.points, color: color, width: old.width, label: old.label)
+            marks[idx] = Mark(tool: old.tool, points: old.points, color: color, width: old.width,
+                              label: old.label, textStyle: old.textStyle)
             ink[old.tool] = color
         }
         onChange()
@@ -123,7 +125,19 @@ final class CaptureSession {
         if let idx = selectedMarkIndex, marks.indices.contains(idx) {
             recordSnapshot(marks)
             let old = marks[idx]
-            marks[idx] = Mark(tool: old.tool, points: old.points, color: old.color, width: width, label: old.label)
+            marks[idx] = Mark(tool: old.tool, points: old.points, color: old.color, width: width,
+                              label: old.label, textStyle: old.textStyle)
+        }
+        onChange()
+    }
+
+    func setActiveTextStyle(_ style: TextStyle) {
+        textStyle = style
+        if let idx = selectedMarkIndex, marks.indices.contains(idx), marks[idx].tool == .text {
+            recordSnapshot(marks)
+            let old = marks[idx]
+            marks[idx] = Mark(tool: old.tool, points: old.points, color: old.color, width: old.width,
+                              label: old.label, textStyle: style)
         }
         onChange()
     }
@@ -134,21 +148,23 @@ final class CaptureSession {
             let previous = marks
             if text.isEmpty {
                 marks.remove(at: index)
-                selectedMarkIndex = nil
             } else {
                 let old = marks[index]
                 marks[index] = Mark(tool: .text, points: [point, point],
-                                    color: ink[.text] ?? old.color, width: thickness, label: text)
-                selectedMarkIndex = index
+                                    color: ink[.text] ?? old.color, width: thickness,
+                                    label: text, textStyle: textStyle)
             }
+            selectedMarkIndex = nil
             recordSnapshot(previous)
             onChange()
             return
         }
         guard !text.isEmpty else { return }
         recordSnapshot(marks)
-        marks.append(makeMark(.text, at: point, label: text))
-        selectedMarkIndex = marks.count - 1
+        var mark = makeMark(.text, at: point, label: text)
+        mark.textStyle = textStyle
+        marks.append(mark)
+        selectedMarkIndex = nil
         onChange()
     }
 

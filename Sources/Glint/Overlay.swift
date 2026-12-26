@@ -282,15 +282,16 @@ final class OverlayView: NSView, NSTextViewDelegate {
         let width = existing?.width ?? session.thickness
         let fontSize = MarkTool.textFontSize(for: width)
 
-        let editor = InlineTextEditor(color: color, fontSize: fontSize)
+        let editor = InlineTextEditor(color: color, fontSize: fontSize, style: existing?.textStyle ?? session.textStyle)
         editor.delegate = self
         if let existing { editor.string = existing.label }
-        let minW = max(136, ceil(fontSize * 6.5))
-        // Align editor inset (8, 6) so the first character matches Mark.draw(at: point) to the exact pixel
-        let x = min(max(8, point.x - screen.rect.minX - 8), bounds.width - minW - 8)
-        let y = min(max(8, point.y - screen.rect.minY - 6), bounds.height - ceil(fontSize * 1.45) - 20)
-        editor.frame = CGRect(x: x, y: y, width: minW, height: ceil(fontSize * 1.45) + 12)
-        textEntry = (editor, CGPoint(x: x + 8 + screen.rect.minX, y: y + 6 + screen.rect.minY), index)
+        let lineH = ceil(fontSize * 1.38)
+        let initW: CGFloat = 28
+        // Align editor inset (10, 7) so the first character matches Mark.draw(at: point) to the exact pixel
+        let x = min(max(8, point.x - screen.rect.minX - 10), bounds.width - initW - 8)
+        let y = min(max(8, point.y - screen.rect.minY - 7), bounds.height - lineH - 20)
+        editor.frame = CGRect(x: x, y: y, width: initW, height: lineH + 14)
+        textEntry = (editor, CGPoint(x: x + 10 + screen.rect.minX, y: y + 7 + screen.rect.minY), index)
         addSubview(editor)
         resizeTextEditor(editor)
         window?.makeFirstResponder(editor)
@@ -301,7 +302,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
         guard let entry = textEntry else { return }
         let color = session.ink[.text] ?? MarkTool.text.defaultColor
         let fontSize = MarkTool.textFontSize(for: session.thickness)
-        entry.editor.applyStyle(color: color, fontSize: fontSize)
+        entry.editor.applyStyle(color: color, fontSize: fontSize, style: session.textStyle)
         resizeTextEditor(entry.editor)
         window?.makeFirstResponder(entry.editor)
     }
@@ -316,17 +317,22 @@ final class OverlayView: NSView, NSTextViewDelegate {
         let font = editor.font ?? NSFont.systemFont(ofSize: 19, weight: .semibold)
         let selectionRight = session.validSelection.map { $0.maxX - screen.rect.minX - 6 } ?? (bounds.width - 12)
         let maxW = max(140, selectionRight - editor.frame.minX)
-        let minW = max(136, ceil(font.pointSize * 6.5))
-        let lines = editor.string.components(separatedBy: "\n")
-        let longestLine = lines.map {
-            ceil(($0 as NSString).size(withAttributes: [.font: font]).width)
-        }.max() ?? 0
-        let newW = min(maxW, max(minW, longestLine + 24))
-        editor.textContainer?.containerSize = CGSize(width: newW - 16, height: 1200)
+        // Feishu-exact tight-hugging pill: 28px around the blinking cursor when empty, grows smoothly with every glyph!
+        let newW: CGFloat
+        if editor.string.isEmpty {
+            newW = 28
+        } else {
+            let lines = editor.string.components(separatedBy: "\n")
+            let longestLine = lines.map {
+                ceil(($0 as NSString).size(withAttributes: [.font: font]).width)
+            }.max() ?? 0
+            newW = min(maxW, max(28, longestLine + 24))
+        }
+        editor.textContainer?.containerSize = CGSize(width: max(8, newW - 20), height: 1200)
         editor.layoutManager?.ensureLayout(for: editor.textContainer!)
         let usedH = editor.layoutManager?.usedRect(for: editor.textContainer!).height ?? ceil(font.pointSize * 1.35)
         let minLineH = ceil(font.ascender - font.descender + font.leading)
-        let newH = max(minLineH, ceil(usedH)) + 12
+        let newH = max(minLineH, ceil(usedH)) + 14
         editor.frame.size = CGSize(width: newW, height: newH)
     }
 
@@ -501,11 +507,13 @@ private final class OverlayCanvasView: NSView {
     }
 }
 
-/// Real IME-safe, multi-line, 100% transparent NSTextView with a crisp dashed blue outline (Figma / Feishu craft).
+/// Feishu-exact tight-hugging, IME-safe, multi-line transparent NSTextView with a sleek rounded solid blue outline.
 final class InlineTextEditor: NSTextView {
-    private let dashedBorder = CAShapeLayer()
+    private let outlineLayer = CAShapeLayer()
+    private var currentStyle: TextStyle = .plain
+    private var inkColor: NSColor = frameBlue
 
-    init(color: NSColor, fontSize: CGFloat) {
+    init(color: NSColor, fontSize: CGFloat, style: TextStyle = .plain) {
         let storage = NSTextStorage()
         let layoutManager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: 1000, height: 1000))
@@ -519,50 +527,60 @@ final class InlineTextEditor: NSTextView {
         importsGraphics = false
         drawsBackground = false
         backgroundColor = .clear
-        textContainerInset = CGSize(width: 8, height: 6)
+        textContainerInset = CGSize(width: 10, height: 7)
         insertionPointColor = frameBlue
         isHorizontallyResizable = false
         isVerticallyResizable = false
         wantsLayer = true
+        layer?.cornerRadius = 8
         layer?.backgroundColor = NSColor.clear.cgColor
 
-        dashedBorder.fillColor = NSColor.clear.cgColor
-        dashedBorder.strokeColor = frameBlue.withAlphaComponent(0.9).cgColor
-        dashedBorder.lineWidth = 1.2
-        dashedBorder.lineDashPattern = [4, 3]
-        layer?.addSublayer(dashedBorder)
+        outlineLayer.fillColor = NSColor.clear.cgColor
+        outlineLayer.strokeColor = frameBlue.cgColor
+        outlineLayer.lineWidth = 1.6
+        layer?.addSublayer(outlineLayer)
 
-        applyStyle(color: color, fontSize: fontSize)
+        applyStyle(color: color, fontSize: fontSize, style: style)
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func applyStyle(color: NSColor, fontSize: CGFloat) {
+    func applyStyle(color: NSColor, fontSize: CGFloat, style: TextStyle) {
+        currentStyle = style
+        inkColor = color
         let styledFont = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
         font = styledFont
-        textColor = color
-        typingAttributes = [.font: styledFont, .foregroundColor: color]
+        let rgb = color.usingColorSpace(.sRGB)
+        let lum = rgb.map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent } ?? 0.5
+
+        var attrs: [NSAttributedString.Key: Any] = [.font: styledFont]
+        switch style {
+        case .plain:
+            layer?.backgroundColor = NSColor.clear.cgColor
+            textColor = color
+            attrs[.foregroundColor] = color
+        case .filled:
+            layer?.backgroundColor = color.cgColor
+            let fg: NSColor = lum > 0.72 ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 1) : .white
+            textColor = fg
+            attrs[.foregroundColor] = fg
+        case .outlined:
+            layer?.backgroundColor = NSColor.clear.cgColor
+            textColor = color
+            attrs[.foregroundColor] = color
+            attrs[.strokeColor] = lum > 0.72 ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 0.95) : NSColor.white
+            attrs[.strokeWidth] = -3.2
+        }
+        typingAttributes = attrs
         if let storage = textStorage, storage.length > 0 {
-            storage.addAttributes([.font: styledFont, .foregroundColor: color],
-                                  range: NSRange(location: 0, length: storage.length))
+            storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
         }
         needsDisplay = true
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        if string.isEmpty, let font {
-            let placeholder: NSString = "输入文字…"
-            placeholder.draw(at: CGPoint(x: textContainerInset.width, y: textContainerInset.height), withAttributes: [
-                .font: font,
-                .foregroundColor: (textColor ?? frameBlue).withAlphaComponent(0.45)
-            ])
-        }
-    }
-
     override func layout() {
         super.layout()
-        dashedBorder.frame = bounds
-        dashedBorder.path = CGPath(roundedRect: bounds.insetBy(dx: 0.6, dy: 0.6),
-                                   cornerWidth: 5, cornerHeight: 5, transform: nil)
+        outlineLayer.frame = bounds
+        outlineLayer.path = CGPath(roundedRect: bounds.insetBy(dx: 0.8, dy: 0.8),
+                                   cornerWidth: 8, cornerHeight: 8, transform: nil)
     }
 }

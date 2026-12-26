@@ -212,6 +212,8 @@ final class MarkupOptionsBar: NSView {
     private let session: CaptureSession
     var onStyleChange: () -> Void = {}
     var onDeleteSelected: () -> Void = {}
+    private var textStyleButtons: [TextStyleButton] = []
+    private let textStyleDivider = HairlineView()
     private var sizeButtons: [SizeDotButton] = []
     private var swatchButtons: [ColorJewelButton] = []
     private let divider = HairlineView()
@@ -249,6 +251,15 @@ final class MarkupOptionsBar: NSView {
         layer?.shadowRadius = 15
         layer?.shadowOffset = CGSize(width: 0, height: -4)
 
+        for style in TextStyle.allCases {
+            let btn = TextStyleButton(style: style)
+            btn.tag = style.rawValue
+            btn.target = self
+            btn.action = #selector(selectTextStyle(_:))
+            addSubview(btn)
+            textStyleButtons.append(btn)
+        }
+        addSubview(textStyleDivider)
         for (i, (_, diameter, label)) in Self.thicknesses.enumerated() {
             let dot = SizeDotButton(diameter: diameter, label: label)
             dot.tag = i
@@ -283,6 +294,7 @@ final class MarkupOptionsBar: NSView {
         let hasW = tool.hasWidth
         let hasC = tool.hasColor
         var w: CGFloat = 14
+        if tool == .text { w += 3 * 27 + 15 }
         if hasW { w += 3 * 27 }
         if hasW && hasC { w += 17 }
         if hasC { w += CGFloat(Self.palette.count) * 28 }
@@ -297,15 +309,24 @@ final class MarkupOptionsBar: NSView {
         let hasC = tool.hasColor
         let isText = tool == .text
 
+        let activeStyle: TextStyle
         let activeWidth: CGFloat
         let currentColor: NSColor
         if let idx = session.selectedMarkIndex, session.marks.indices.contains(idx) {
             activeWidth = session.marks[idx].width
             currentColor = session.marks[idx].color
+            activeStyle = session.marks[idx].textStyle
         } else {
             activeWidth = session.thickness
             currentColor = session.ink[tool] ?? tool.defaultColor
+            activeStyle = session.textStyle
         }
+
+        for (i, btn) in textStyleButtons.enumerated() {
+            btn.isHidden = !isText
+            btn.chosen = i == activeStyle.rawValue
+        }
+        textStyleDivider.isHidden = !isText
 
         let textLabels = ["小", "中", "大"]
         let activeThicknessIndex = activeWidth < 2.2 ? 0 : activeWidth > 4.5 ? 2 : 1
@@ -333,7 +354,14 @@ final class MarkupOptionsBar: NSView {
         let hasW = tool.hasWidth
         let hasC = tool.hasColor
         var x: CGFloat = 12
-
+        if tool == .text {
+            for btn in textStyleButtons {
+                btn.frame = CGRect(x: x, y: bodyTop + 8, width: 26, height: 26)
+                x += 27
+            }
+            textStyleDivider.frame = CGRect(x: x + 4, y: bodyTop + 12, width: 1, height: 18)
+            x += 15
+        }
         if hasW {
             for button in sizeButtons {
                 button.frame = CGRect(x: x, y: bodyTop + 8, width: 26, height: 26)
@@ -409,6 +437,14 @@ final class MarkupOptionsBar: NSView {
         path.stroke()
     }
 
+    @objc private func selectTextStyle(_ sender: NSButton) {
+        if let style = TextStyle(rawValue: sender.tag) {
+            session.setActiveTextStyle(style)
+            refresh()
+            onStyleChange()
+        }
+    }
+
     @objc private func selectThickness(_ sender: NSButton) {
         session.setActiveThickness(Self.thicknesses[sender.tag].0)
         refresh()
@@ -430,6 +466,69 @@ final class MarkupOptionsBar: NSView {
         return abs(ca.redComponent - cb.redComponent) < 0.04
             && abs(ca.greenComponent - cb.greenComponent) < 0.04
             && abs(ca.blueComponent - cb.blueComponent) < 0.04
+    }
+}
+
+private final class TextStyleButton: NSButton {
+    let style: TextStyle
+    var chosen = false { didSet { needsDisplay = true } }
+    private var hover = false
+    private var tracking: NSTrackingArea?
+    override var isFlipped: Bool { true }
+
+    init(style: TextStyle) {
+        self.style = style
+        super.init(frame: .zero)
+        isBordered = false
+        toolTip = style == .plain ? "纯文字" : style == .filled ? "背景底色文字" : "描边文字"
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let accent = dark ? frameBlue : glintBlue
+        if chosen {
+            accent.withAlphaComponent(dark ? 0.22 : 0.12).setFill()
+            rounded(bounds, 7).fill()
+        } else if hover {
+            NSColor.labelColor.withAlphaComponent(0.08).setFill()
+            rounded(bounds, 7).fill()
+        }
+        let fg: NSColor = chosen ? accent : .labelColor
+        let font = NSFont.systemFont(ofSize: 13.5, weight: .bold)
+        let glyph: NSString = "T"
+        let size = glyph.size(withAttributes: [.font: font])
+        let pt = CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2)
+
+        switch style {
+        case .plain:
+            glyph.draw(at: pt, withAttributes: [.font: font, .foregroundColor: fg])
+        case .filled:
+            let pill = bounds.insetBy(dx: 4, dy: 4)
+            fg.setFill()
+            rounded(pill, 4).fill()
+            let inner: NSColor = dark ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 1) : .white
+            glyph.draw(at: pt, withAttributes: [.font: font, .foregroundColor: inner])
+        case .outlined:
+            glyph.draw(at: pt, withAttributes: [
+                .font: font,
+                .foregroundColor: NSColor.clear,
+                .strokeColor: fg,
+                .strokeWidth: 2.4
+            ])
+        }
     }
 }
 
