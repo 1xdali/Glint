@@ -121,6 +121,39 @@ private final class WelcomeHeroCanvas: NSView {
             let center = CGPoint(x: bounds.midX, y: 74)
             ctx.drawRadialGradient(grad, startCenter: center, startRadius: 8, endCenter: center, endRadius: 230, options: [])
         }
+
+        // Handcrafted Shottr-inspired ultra-light line-art icon constellation framing the canvas
+        let stroke = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.095 : 0.09)
+        let doodles: [(String, CGFloat, CGFloat, CGFloat, CGFloat)] = [
+            // Top-left & top-right airy constellation (avoiding traffic lights at top-left)
+            ("crop", 96, 46, 24, -14),
+            ("sparkles", 148, 30, 18, 12),
+            ("pencil.and.outline", 36, 102, 24, 18),
+            ("viewfinder", 76, 148, 22, -10),
+            ("camera", 424, 46, 26, 14),
+            ("arrow.up.right.square", 478, 92, 22, -16),
+            ("highlighter", 374, 34, 19, -8),
+            ("macwindow", 448, 146, 22, 10),
+            // Bottom-left & bottom-right craft vignettes flanking the buttons
+            ("magnifyingglass", 32, 354, 26, -16),
+            ("scissors", 86, 376, 22, 14),
+            ("pin", 44, 404, 20, -22),
+            ("ruler", 140, 396, 20, 8),
+            ("doc.text.viewfinder", 386, 394, 20, -10),
+            ("record.circle", 436, 374, 22, 12),
+            ("eyedropper", 482, 352, 24, 22),
+            ("wand.and.stars", 476, 404, 20, -14)
+        ]
+        for (name, x, y, sz, ang) in doodles {
+            guard let img = symbol(name, "", size: sz, weight: .ultraLight),
+                  let ctx = NSGraphicsContext.current?.cgContext else { continue }
+            ctx.saveGState()
+            ctx.translateBy(x: x, y: y)
+            ctx.rotate(by: ang * .pi / 180)
+            drawTinted(img, in: CGRect(x: -img.size.width / 2, y: -img.size.height / 2,
+                                       width: img.size.width, height: img.size.height), color: stroke)
+            ctx.restoreGState()
+        }
     }
 }
 
