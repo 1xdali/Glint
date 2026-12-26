@@ -211,9 +211,12 @@ final class MarkupOptionsBar: NSView {
 
     private let session: CaptureSession
     var onStyleChange: () -> Void = {}
+    var onDeleteSelected: () -> Void = {}
     private var sizeButtons: [SizeDotButton] = []
     private var swatchButtons: [ColorJewelButton] = []
     private let divider = HairlineView()
+    private let deleteDivider = HairlineView()
+    private let deleteButton = SubBarTrashButton()
 
     var pointsUp = true { didSet { needsDisplay = true; layoutControls() } }
     var caretX: CGFloat = 44 { didSet { needsDisplay = true } }
@@ -263,9 +266,18 @@ final class MarkupOptionsBar: NSView {
             addSubview(swatch)
             swatchButtons.append(swatch)
         }
+        addSubview(deleteDivider)
+        deleteButton.target = self
+        deleteButton.action = #selector(triggerDelete)
+        addSubview(deleteButton)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private var showsDelete: Bool {
+        guard let idx = session.selectedMarkIndex else { return false }
+        return session.marks.indices.contains(idx)
+    }
 
     func preferredWidth(for tool: MarkTool) -> CGFloat {
         let hasW = tool.hasWidth
@@ -274,6 +286,7 @@ final class MarkupOptionsBar: NSView {
         if hasW { w += 3 * 27 }
         if hasW && hasC { w += 17 }
         if hasC { w += CGFloat(Self.palette.count) * 28 }
+        if showsDelete { w += 15 + 26 }
         w += 10
         return w
     }
@@ -282,6 +295,7 @@ final class MarkupOptionsBar: NSView {
         guard let tool = session.optionsTool else { return }
         let hasW = tool.hasWidth
         let hasC = tool.hasColor
+        let isText = tool == .text
 
         let activeWidth: CGFloat
         let currentColor: NSColor
@@ -293,9 +307,11 @@ final class MarkupOptionsBar: NSView {
             currentColor = session.ink[tool] ?? tool.defaultColor
         }
 
+        let textLabels = ["小", "中", "大"]
         let activeThicknessIndex = activeWidth < 2.2 ? 0 : activeWidth > 4.5 ? 2 : 1
         for (i, button) in sizeButtons.enumerated() {
             button.isHidden = !hasW
+            button.textLabel = isText ? textLabels[i] : nil
             button.chosen = i == activeThicknessIndex
         }
         divider.isHidden = !(hasW && hasC)
@@ -304,6 +320,9 @@ final class MarkupOptionsBar: NSView {
             button.isHidden = !hasC
             button.chosen = Self.colorsMatch(currentColor, Self.palette[i].0)
         }
+        let del = showsDelete
+        deleteDivider.isHidden = !del
+        deleteButton.isHidden = !del
         layoutControls()
         needsDisplay = true
     }
@@ -330,6 +349,11 @@ final class MarkupOptionsBar: NSView {
                 button.frame = CGRect(x: x, y: bodyTop + 8, width: 26, height: 26)
                 x += 28
             }
+        }
+        if showsDelete {
+            deleteDivider.frame = CGRect(x: x + 4, y: bodyTop + 12, width: 1, height: 18)
+            x += 15
+            deleteButton.frame = CGRect(x: x, y: bodyTop + 8, width: 26, height: 26)
         }
     }
 
@@ -397,6 +421,10 @@ final class MarkupOptionsBar: NSView {
         onStyleChange()
     }
 
+    @objc private func triggerDelete() {
+        onDeleteSelected()
+    }
+
     private static func colorsMatch(_ a: NSColor, _ b: NSColor) -> Bool {
         guard let ca = a.usingColorSpace(.sRGB), let cb = b.usingColorSpace(.sRGB) else { return a == b }
         return abs(ca.redComponent - cb.redComponent) < 0.04
@@ -407,6 +435,7 @@ final class MarkupOptionsBar: NSView {
 
 private final class SizeDotButton: NSButton {
     let diameter: CGFloat
+    var textLabel: String? { didSet { needsDisplay = true } }
     var chosen = false { didSet { needsDisplay = true } }
     private var hover = false
     private var tracking: NSTrackingArea?
@@ -444,10 +473,57 @@ private final class SizeDotButton: NSButton {
         }
         let fill: NSColor = chosen ? accent
             : (dark ? NSColor.white.withAlphaComponent(0.55) : NSColor(srgbRed: 0.50, green: 0.53, blue: 0.58, alpha: 1))
-        let dotRect = CGRect(x: (bounds.width - diameter) / 2, y: (bounds.height - diameter) / 2,
-                             width: diameter, height: diameter)
-        fill.setFill()
-        NSBezierPath(ovalIn: dotRect).fill()
+        if let textLabel {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11.5, weight: chosen ? .semibold : .medium),
+                .foregroundColor: chosen ? accent : NSColor.secondaryLabelColor
+            ]
+            let size = (textLabel as NSString).size(withAttributes: attrs)
+            (textLabel as NSString).draw(at: CGPoint(x: (bounds.width - size.width) / 2,
+                                                     y: (bounds.height - size.height) / 2),
+                                         withAttributes: attrs)
+        } else {
+            let dotRect = CGRect(x: (bounds.width - diameter) / 2, y: (bounds.height - diameter) / 2,
+                                 width: diameter, height: diameter)
+            fill.setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+        }
+    }
+}
+
+private final class SubBarTrashButton: NSButton {
+    private var hover = false
+    private var tracking: NSTrackingArea?
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        toolTip = "删除选中标注 (⌫)"
+        setAccessibilityLabel("删除选中标注")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hover {
+            glintRed.withAlphaComponent(0.14).setFill()
+            rounded(bounds, 7).fill()
+        }
+        let tint: NSColor = hover ? glintRed : .secondaryLabelColor
+        let r = CGRect(x: (bounds.width - 16) / 2, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        _ = DuotoneIcons.draw("trash", in: r, primary: tint, secondaryAlpha: hover ? 0.28 : 0.20)
     }
 }
 

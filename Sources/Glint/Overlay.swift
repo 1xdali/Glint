@@ -56,7 +56,6 @@ final class OverlayView: NSView, NSTextViewDelegate {
     private let backdropView = NSImageView()
     private let assetView = NSImageView()
     private let canvasLayerView: OverlayCanvasView
-    private let markDeleteButton = MarkDeleteChip()
 
     private var gripStart: CGPoint = .zero
     private var textEntry: (editor: InlineTextEditor, point: CGPoint, editingIndex: Int?)?
@@ -98,17 +97,17 @@ final class OverlayView: NSView, NSTextViewDelegate {
         canvasLayerView.editingTextIndexProvider = { [weak self] in self?.textEntry?.editingIndex }
         addSubview(canvasLayerView)
 
-        markDeleteButton.target = self
-        markDeleteButton.action = #selector(deleteSelected)
-        markDeleteButton.isHidden = true
-        addSubview(markDeleteButton)
-
         addSubview(shelf)
         addSubview(markup)
         addSubview(optionsBar)
 
         optionsBar.onStyleChange = { [weak self] in
             self?.syncLiveTextStyle()
+        }
+        optionsBar.onDeleteSelected = { [weak self] in
+            guard let self else { return }
+            _ = self.session.deleteSelectedMark()
+            self.window?.makeFirstResponder(self)
         }
 
         markup.configureGrip { [weak self] location, start in
@@ -189,22 +188,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
             shelf.refresh()
         }
 
-        // Anchor crisp delete chip at top-right of the selected mark (when not actively dragging/typing)
-        if session.editing, session.gesture == nil, !isEnteringText,
-           let idx = session.selectedMarkIndex, session.marks.indices.contains(idx) {
-            let localBox = session.marks[idx].boundingBox.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
-            markDeleteButton.frame = CGRect(x: localBox.maxX - 9, y: localBox.minY - 9, width: 18, height: 18)
-            markDeleteButton.isHidden = false
-        } else {
-            markDeleteButton.isHidden = true
-        }
-
         canvasLayerView.needsDisplay = true
-    }
-
-    @objc private func deleteSelected() {
-        _ = session.deleteSelectedMark()
-        window?.makeFirstResponder(self)
     }
 
     override func updateTrackingAreas() {
@@ -223,7 +207,6 @@ final class OverlayView: NSView, NSTextViewDelegate {
         if !markup.isHidden && markup.frame.contains(loc) { NSCursor.arrow.set(); return }
         if !optionsBar.isHidden && optionsBar.frame.contains(loc) { NSCursor.arrow.set(); return }
         if !shelf.isHidden && shelf.frame.contains(loc) { NSCursor.arrow.set(); return }
-        if !markDeleteButton.isHidden && markDeleteButton.frame.contains(loc) { NSCursor.pointingHand.set(); return }
         if !session.editing && (session.mode == .window || session.mode == .display) {
             NSCursor.pointingHand.set()
             return
@@ -302,10 +285,12 @@ final class OverlayView: NSView, NSTextViewDelegate {
         let editor = InlineTextEditor(color: color, fontSize: fontSize)
         editor.delegate = self
         if let existing { editor.string = existing.label }
-        let x = min(max(8, point.x - screen.rect.minX - 4), bounds.width - 140)
-        let y = min(max(8, point.y - screen.rect.minY - 4), bounds.height - 44)
-        editor.frame = CGRect(x: x, y: y, width: 140, height: ceil(fontSize * 1.45) + 10)
-        textEntry = (editor, point, index)
+        let minW = max(136, ceil(fontSize * 6.5))
+        // Align editor inset (8, 6) so the first character matches Mark.draw(at: point) to the exact pixel
+        let x = min(max(8, point.x - screen.rect.minX - 8), bounds.width - minW - 8)
+        let y = min(max(8, point.y - screen.rect.minY - 6), bounds.height - ceil(fontSize * 1.45) - 20)
+        editor.frame = CGRect(x: x, y: y, width: minW, height: ceil(fontSize * 1.45) + 12)
+        textEntry = (editor, CGPoint(x: x + 8 + screen.rect.minX, y: y + 6 + screen.rect.minY), index)
         addSubview(editor)
         resizeTextEditor(editor)
         window?.makeFirstResponder(editor)
@@ -323,21 +308,25 @@ final class OverlayView: NSView, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         guard let entry = textEntry else { return }
+        entry.editor.needsDisplay = true
         resizeTextEditor(entry.editor)
     }
 
     private func resizeTextEditor(_ editor: InlineTextEditor) {
         let font = editor.font ?? NSFont.systemFont(ofSize: 19, weight: .semibold)
-        let text = editor.string.isEmpty ? "输入文字" : editor.string
-        let maxW = max(120, bounds.width - editor.frame.minX - 16)
-        let rect = (text as NSString).boundingRect(
-            with: CGSize(width: maxW - 16, height: 800),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font]
-        )
+        let selectionRight = session.validSelection.map { $0.maxX - screen.rect.minX - 6 } ?? (bounds.width - 12)
+        let maxW = max(140, selectionRight - editor.frame.minX)
+        let minW = max(136, ceil(font.pointSize * 6.5))
+        let lines = editor.string.components(separatedBy: "\n")
+        let longestLine = lines.map {
+            ceil(($0 as NSString).size(withAttributes: [.font: font]).width)
+        }.max() ?? 0
+        let newW = min(maxW, max(minW, longestLine + 24))
+        editor.textContainer?.containerSize = CGSize(width: newW - 16, height: 1200)
+        editor.layoutManager?.ensureLayout(for: editor.textContainer!)
+        let usedH = editor.layoutManager?.usedRect(for: editor.textContainer!).height ?? ceil(font.pointSize * 1.35)
         let minLineH = ceil(font.ascender - font.descender + font.leading)
-        let newW = min(maxW, max(92, ceil(rect.width) + 26))
-        let newH = max(minLineH + 12, ceil(rect.height) + 14)
+        let newH = max(minLineH, ceil(usedH)) + 12
         editor.frame.size = CGSize(width: newW, height: newH)
     }
 
@@ -520,7 +509,8 @@ final class InlineTextEditor: NSTextView {
         let storage = NSTextStorage()
         let layoutManager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: 1000, height: 1000))
-        container.widthTracksTextView = true
+        container.lineFragmentPadding = 0
+        container.widthTracksTextView = false
         layoutManager.addTextContainer(container)
         storage.addLayoutManager(layoutManager)
         super.init(frame: .zero, textContainer: container)
@@ -529,7 +519,7 @@ final class InlineTextEditor: NSTextView {
         importsGraphics = false
         drawsBackground = false
         backgroundColor = .clear
-        textContainerInset = CGSize(width: 4, height: 4)
+        textContainerInset = CGSize(width: 8, height: 6)
         insertionPointColor = frameBlue
         isHorizontallyResizable = false
         isVerticallyResizable = false
@@ -555,55 +545,24 @@ final class InlineTextEditor: NSTextView {
             storage.addAttributes([.font: styledFont, .foregroundColor: color],
                                   range: NSRange(location: 0, length: storage.length))
         }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if string.isEmpty, let font {
+            let placeholder: NSString = "输入文字…"
+            placeholder.draw(at: CGPoint(x: textContainerInset.width, y: textContainerInset.height), withAttributes: [
+                .font: font,
+                .foregroundColor: (textColor ?? frameBlue).withAlphaComponent(0.45)
+            ])
+        }
     }
 
     override func layout() {
         super.layout()
         dashedBorder.frame = bounds
         dashedBorder.path = CGPath(roundedRect: bounds.insetBy(dx: 0.6, dy: 0.6),
-                                   cornerWidth: 4, cornerHeight: 4, transform: nil)
-    }
-}
-
-/// Compact 18×18 floating delete button anchored to the top-right corner of the selected annotation.
-private final class MarkDeleteChip: NSButton {
-    private var hover = false
-    private var tracking: NSTrackingArea?
-    override var isFlipped: Bool { true }
-
-    init() {
-        super.init(frame: .zero)
-        isBordered = false
-        toolTip = "删除标注 (⌫)"
-        setAccessibilityLabel("删除标注")
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                  owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let bg = hover ? glintRed : NSColor(srgbRed: 0.12, green: 0.14, blue: 0.19, alpha: 0.92)
-        bg.setFill()
-        NSBezierPath(ovalIn: bounds).fill()
-        NSColor.white.withAlphaComponent(0.85).setStroke()
-        let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.75, dy: 0.75))
-        ring.lineWidth = 1.1
-        ring.stroke()
-
-        if let xmark = symbol("xmark", "", size: 8.5, weight: .bold) {
-            let r = CGRect(x: (bounds.width - xmark.size.width) / 2, y: (bounds.height - xmark.size.height) / 2,
-                           width: xmark.size.width, height: xmark.size.height)
-            drawTinted(xmark, in: r, color: .white)
-        }
+                                   cornerWidth: 5, cornerHeight: 5, transform: nil)
     }
 }

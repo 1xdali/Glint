@@ -299,6 +299,18 @@ enum DuotoneIcons {
             ctx.addLine(to: CGPoint(x: 10.0, y: 9.4))
             ctx.strokePath()
 
+        case "trash":
+            let bin = CGPath(roundedRect: CGRect(x: 5.2, y: 6.0, width: 9.6, height: 10.6),
+                             cornerWidth: 1.8, cornerHeight: 1.8, transform: nil)
+            ctx.addPath(bin); ctx.fillPath()
+            ctx.addPath(bin); ctx.strokePath()
+            ctx.move(to: CGPoint(x: 3.6, y: 6.0)); ctx.addLine(to: CGPoint(x: 16.4, y: 6.0))
+            ctx.move(to: CGPoint(x: 7.8, y: 6.0)); ctx.addLine(to: CGPoint(x: 7.8, y: 4.0))
+            ctx.addLine(to: CGPoint(x: 12.2, y: 4.0)); ctx.addLine(to: CGPoint(x: 12.2, y: 6.0))
+            ctx.move(to: CGPoint(x: 8.4, y: 9.2)); ctx.addLine(to: CGPoint(x: 8.4, y: 13.4))
+            ctx.move(to: CGPoint(x: 11.6, y: 9.2)); ctx.addLine(to: CGPoint(x: 11.6, y: 13.4))
+            ctx.strokePath()
+
         case "xmark":
             ctx.move(to: CGPoint(x: 5.5, y: 5.5)); ctx.addLine(to: CGPoint(x: 14.5, y: 14.5))
             ctx.move(to: CGPoint(x: 14.5, y: 5.5)); ctx.addLine(to: CGPoint(x: 5.5, y: 14.5))
