@@ -346,6 +346,7 @@ final class KeycapRow: NSView {
 }
 
 final class ToolbarButton: NSButton {
+    let iconName: String
     var chosen = false { didSet { needsDisplay = true } }
     var primary = false
     var accent: NSColor?
@@ -355,6 +356,7 @@ final class ToolbarButton: NSButton {
     override var isFlipped: Bool { true }
 
     init(icon: String, label: String, hint: String, primary: Bool = false) {
+        self.iconName = icon
         super.init(frame: .zero)
         self.primary = primary
         title = primary ? label : ""
@@ -398,19 +400,21 @@ final class ToolbarButton: NSButton {
 
         let tint: NSColor = primary && isEnabled ? .white : chosen ? selectedColor :
             (isEnabled ? accent ?? .labelColor : .tertiaryLabelColor)
-        let imageSize = image?.size ?? .zero
+        let iconSide: CGFloat = primary ? 13 : 18
         let labelFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
         let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: tint]
         let textSize = (title as NSString).size(withAttributes: attrs)
-        let total = imageSize.width + (primary ? textSize.width + 5 : 0)
+        let total = iconSide + (primary ? textSize.width + 4 : 0)
         let left = (bounds.width - total) / 2
-        if let image {
-            let rect = CGRect(x: left, y: (bounds.height - imageSize.height) / 2,
-                              width: imageSize.width, height: imageSize.height)
-            drawTinted(image, in: rect, color: tint)
+        let iconRect = CGRect(x: left, y: (bounds.height - iconSide) / 2, width: iconSide, height: iconSide)
+        if !DuotoneIcons.draw(iconName, in: iconRect, primary: tint, secondaryAlpha: chosen ? 0.28 : 0.20),
+           let image {
+            let fallback = CGRect(x: left, y: (bounds.height - image.size.height) / 2,
+                                  width: image.size.width, height: image.size.height)
+            drawTinted(image, in: fallback, color: tint)
         }
         if primary {
-            (title as NSString).draw(at: CGPoint(x: left + imageSize.width + 5,
+            (title as NSString).draw(at: CGPoint(x: left + iconSide + 4,
                                                  y: (bounds.height - textSize.height) / 2), withAttributes: attrs)
         }
     }

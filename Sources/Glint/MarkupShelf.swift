@@ -95,7 +95,6 @@ final class MarkupShelf: NSView {
             if i == 7 { divide(at: x + 4); x += 12 }
             let button = add(tool.icon, tool.title, "\(tool.title) (\(tool.rawValue.uppercased()))", at: x,
                              action: #selector(pick(_:)))
-            if tool == .text { button.image = crispTextToolImage() }
             button.tag = i
             tools.append(button)
             x += 33

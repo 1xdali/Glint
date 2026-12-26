@@ -247,9 +247,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     }
 
     private func addMonochromeIcon(_ name: String, at origin: CGPoint, in container: NSView) {
-        let icon = NSImageView(image: symbol(name, "", size: 13.5, weight: .medium) ?? NSImage())
-        icon.contentTintColor = .secondaryLabelColor
-        icon.frame = CGRect(origin: origin, size: CGSize(width: 17, height: 17))
+        let icon = DuotoneIconView(name: name, frame: CGRect(origin: origin, size: CGSize(width: 18, height: 18)))
         container.addSubview(icon)
     }
 
@@ -587,8 +585,10 @@ private final class ShortcutBentoCard: NSView {
         shape.lineWidth = isRecording ? 1.5 : 1
         shape.stroke()
 
-        // Monochrome icon + crisp title
-        if let img = symbol(iconName, titleText, size: 13, weight: .medium) {
+        // Duotone icon + crisp title
+        let iconRect = CGRect(x: 14, y: 13.5, width: 18, height: 18)
+        if !DuotoneIcons.draw(iconName, in: iconRect, primary: isRecording ? accent : .labelColor, secondaryAlpha: 0.22),
+           let img = symbol(iconName, titleText, size: 13, weight: .medium) {
             let r = CGRect(x: 14, y: 15, width: img.size.width, height: img.size.height)
             drawTinted(img, in: r, color: isRecording ? accent : .secondaryLabelColor)
         }
@@ -690,6 +690,19 @@ private final class PermissionInlineLink: NSButton {
         dotColor.setFill()
         NSBezierPath(ovalIn: CGRect(x: startX, y: (bounds.height - 6) / 2, width: 6, height: 6)).fill()
         (label as NSString).draw(at: CGPoint(x: startX + 12, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+    }
+}
+
+private final class DuotoneIconView: NSView {
+    let name: String
+    override var isFlipped: Bool { true }
+    init(name: String, frame: CGRect) {
+        self.name = name
+        super.init(frame: frame)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        _ = DuotoneIcons.draw(name, in: bounds, primary: .secondaryLabelColor, secondaryAlpha: 0.22)
     }
 }
 
