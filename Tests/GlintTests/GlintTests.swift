@@ -294,16 +294,25 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     session.redo()
     #expect(session.marks.count == 1)
 
-    // Select, move, and delete existing mark when tool == nil
+    // Select, restyle, move, and delete existing mark
     session.use(.rectangle) // deselect tool
     session.begin(at: CGPoint(x: 30, y: 45), clicks: 1)
     #expect(session.selectedMarkIndex == 0)
+    session.setActiveColor(.systemGreen)
+    session.setActiveThickness(6.0)
+    #expect(session.marks[0].color == .systemGreen)
+    #expect(session.marks[0].width == 6.0)
     session.end(at: CGPoint(x: 45, y: 55))
     #expect(session.marks[0].points[0] == CGPoint(x: 45, y: 40))
     #expect(session.deleteSelectedMark())
     #expect(session.marks.isEmpty)
 
-    // Pixel hex sampling
-    let hex = try #require(session.sampleHex(at: CGPoint(x: 40, y: 40)))
-    #expect(hex.hasPrefix("#") && hex.count == 7)
+    // Inline text add, replace, and clear-to-delete
+    session.addText("Hello", at: CGPoint(x: 50, y: 50))
+    #expect(session.marks.count == 1)
+    #expect(session.selectedMarkIndex == 0)
+    session.addText("Updated", at: CGPoint(x: 50, y: 50), replacing: 0)
+    #expect(session.marks[0].label == "Updated")
+    session.addText("", at: CGPoint(x: 50, y: 50), replacing: 0)
+    #expect(session.marks.isEmpty)
 }

@@ -176,9 +176,9 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         capture.onChange = { [weak self, weak capture] in
             if let capture { self?.refreshOverlays(capture) }
         }
-        capture.onText = { [weak self, weak capture] point in
+        capture.onText = { [weak self, weak capture] point, editIndex in
             guard let self, let capture else { return }
-            (self.captureWindows[capture.toolbarScreen].contentView as? OverlayView)?.enterText(at: point)
+            (self.captureWindows[capture.toolbarScreen].contentView as? OverlayView)?.enterText(at: point, editing: editIndex)
         }
         capture.onAcquire = { [weak self, weak capture] in
             guard let self, let capture else { return }

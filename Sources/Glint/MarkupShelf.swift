@@ -127,9 +127,9 @@ final class MarkupShelf: NSView {
 
     func configureGrip(_ move: @escaping (CGPoint, Bool) -> Void) { grip.move = move }
 
-    /// Returns the horizontal center (in MarkupShelf's own coordinates) of the active tool button.
+    /// Returns the horizontal center (in MarkupShelf's own coordinates) of the tool driving optionsBar.
     func activeToolMidX() -> CGFloat? {
-        guard let active = session.tool, let index = MarkTool.allCases.firstIndex(of: active),
+        guard let active = session.optionsTool, let index = MarkTool.allCases.firstIndex(of: active),
               tools.indices.contains(index) else { return nil }
         return tools[index].frame.midX
     }
@@ -211,6 +211,7 @@ final class MarkupOptionsBar: NSView {
     static let totalHeight: CGFloat = bodyHeight + caretHeight
 
     private let session: CaptureSession
+    var onStyleChange: () -> Void = {}
     private var sizeButtons: [SizeDotButton] = []
     private var swatchButtons: [SquareSwatchButton] = []
     private let divider = HairlineView()
@@ -281,18 +282,27 @@ final class MarkupOptionsBar: NSView {
     }
 
     func refresh() {
-        guard let tool = session.tool else { return }
+        guard let tool = session.optionsTool else { return }
         let hasW = tool.hasWidth
         let hasC = tool.hasColor
 
-        let activeThicknessIndex = session.thickness < 2.2 ? 0 : session.thickness > 4.5 ? 2 : 1
+        let activeWidth: CGFloat
+        let currentColor: NSColor
+        if let idx = session.selectedMarkIndex, session.marks.indices.contains(idx) {
+            activeWidth = session.marks[idx].width
+            currentColor = session.marks[idx].color
+        } else {
+            activeWidth = session.thickness
+            currentColor = session.ink[tool] ?? tool.defaultColor
+        }
+
+        let activeThicknessIndex = activeWidth < 2.2 ? 0 : activeWidth > 4.5 ? 2 : 1
         for (i, button) in sizeButtons.enumerated() {
             button.isHidden = !hasW
             button.chosen = i == activeThicknessIndex
         }
         divider.isHidden = !(hasW && hasC)
 
-        let currentColor = session.ink[tool] ?? tool.defaultColor
         for (i, button) in swatchButtons.enumerated() {
             button.isHidden = !hasC
             button.chosen = Self.colorsMatch(currentColor, Self.palette[i].0)
@@ -302,7 +312,7 @@ final class MarkupOptionsBar: NSView {
     }
 
     private func layoutControls() {
-        guard let tool = session.tool else { return }
+        guard let tool = session.optionsTool else { return }
         let bodyTop: CGFloat = pointsUp ? Self.caretHeight : 0
         let hasW = tool.hasWidth
         let hasC = tool.hasColor
@@ -379,14 +389,15 @@ final class MarkupOptionsBar: NSView {
     }
 
     @objc private func selectThickness(_ sender: NSButton) {
-        session.thickness = Self.thicknesses[sender.tag].0
+        session.setActiveThickness(Self.thicknesses[sender.tag].0)
         refresh()
+        onStyleChange()
     }
 
     @objc private func selectColor(_ sender: NSButton) {
-        guard let tool = session.tool else { return }
-        session.ink[tool] = Self.palette[sender.tag].0
+        session.setActiveColor(Self.palette[sender.tag].0)
         refresh()
+        onStyleChange()
     }
 
     private static func colorsMatch(_ a: NSColor, _ b: NSColor) -> Bool {

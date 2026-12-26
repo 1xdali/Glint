@@ -71,7 +71,7 @@ final class CaptureSession {
     var ink: [MarkTool: NSColor] = [:]
     var thickness: CGFloat = 3
     var shelfOrigin: CGPoint?
-    var onText: (CGPoint) -> Void = { _ in }
+    var onText: (CGPoint, Int?) -> Void = { _, _ in }
     var onPin: () -> Void = {}
     var onRecognize: () -> Void = {}
     var onAcquire: () -> Void = {}
@@ -85,17 +85,58 @@ final class CaptureSession {
     var canRedo: Bool { !redoStack.isEmpty }
     var sources: [ScreenFrame] { asset.map { [$0] } ?? screens }
 
+    /// Tool currently driving the docked options bar (either active drawing tool or selected mark's tool).
+    var optionsTool: MarkTool? {
+        if let tool { return tool }
+        if let idx = selectedMarkIndex, marks.indices.contains(idx) { return marks[idx].tool }
+        return nil
+    }
+
     func use(_ tool: MarkTool) {
         self.tool = self.tool == tool ? nil : tool
         selectedMarkIndex = nil
         onChange()
     }
 
-    func addText(_ value: String, at point: CGPoint) {
+    func setActiveColor(_ color: NSColor) {
+        if let tool { ink[tool] = color }
+        if let idx = selectedMarkIndex, marks.indices.contains(idx) {
+            let old = marks[idx]
+            marks[idx] = Mark(tool: old.tool, points: old.points, color: color, width: old.width, label: old.label)
+            ink[old.tool] = color
+        }
+        onChange()
+    }
+
+    func setActiveThickness(_ width: CGFloat) {
+        thickness = width
+        if let idx = selectedMarkIndex, marks.indices.contains(idx) {
+            let old = marks[idx]
+            marks[idx] = Mark(tool: old.tool, points: old.points, color: old.color, width: width, label: old.label)
+        }
+        onChange()
+    }
+
+    func addText(_ value: String, at point: CGPoint, replacing index: Int? = nil) {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let index, marks.indices.contains(index) {
+            if text.isEmpty {
+                let removed = marks.remove(at: index)
+                redoStack.append(removed)
+                selectedMarkIndex = nil
+            } else {
+                let old = marks[index]
+                marks[index] = Mark(tool: .text, points: [point, point],
+                                    color: ink[.text] ?? old.color, width: thickness, label: text)
+                selectedMarkIndex = index
+            }
+            onChange()
+            return
+        }
         guard !text.isEmpty else { return }
         marks.append(makeMark(.text, at: point, label: text))
         redoStack.removeAll()
+        selectedMarkIndex = marks.count - 1
         onChange()
     }
 
@@ -124,6 +165,7 @@ final class CaptureSession {
         onChange()
     }
 
+    @discardableResult
     func deleteSelectedMark() -> Bool {
         guard let index = selectedMarkIndex, marks.indices.contains(index) else { return false }
         let removed = marks.remove(at: index)
@@ -155,12 +197,19 @@ final class CaptureSession {
     func hover(at point: CGPoint) {
         hoverPoint = point
         if asset != nil { return }
+        var changed = false
         if mode == .window && !pinnedWindow {
-            windowTarget = windows.first { $0.rect.contains(point) }
-        } else if mode == .display, let index = screens.firstIndex(where: { $0.rect.contains(point) }) {
+            let next = windows.first { $0.rect.contains(point) }
+            if next?.id != windowTarget?.id {
+                windowTarget = next
+                changed = true
+            }
+        } else if mode == .display, let index = screens.firstIndex(where: { $0.rect.contains(point) }),
+                  index != toolbarScreen {
             toolbarScreen = index
+            changed = true
         }
-        if outputRect == nil || mode == .display || mode == .window || !editing { onChange() }
+        if changed { onChange() }
     }
 
     func transferPointer(_ point: CGPoint) {
@@ -187,6 +236,16 @@ final class CaptureSession {
             return
         }
         if let rect = validSelection {
+            // Double-click on an existing text mark re-edits it inline
+            if clicks == 2,
+               let hitIndex = marks.indices.reversed().first(where: { marks[$0].tool == .text && marks[$0].hitTest(point) }) {
+                selectedMarkIndex = hitIndex
+                let mark = marks[hitIndex]
+                ink[.text] = mark.color
+                thickness = mark.width
+                onText(mark.points.first ?? point, hitIndex)
+                return
+            }
             if clicks == 2, tool == nil, rect.contains(point) {
                 onCommit(false)
                 return
@@ -198,12 +257,21 @@ final class CaptureSession {
             }
             if rect.contains(point) {
                 if let tool {
+                    // Clicking an existing text mark while in Text tool selects/drags it instead of stacking
+                    if tool == .text,
+                       let hitIndex = marks.indices.reversed().first(where: { marks[$0].tool == .text && marks[$0].hitTest(point) }) {
+                        selectedMarkIndex = hitIndex
+                        gesture = .moveMark(hitIndex, point, marks[hitIndex])
+                        onChange()
+                        return
+                    }
                     selectedMarkIndex = nil
-                    if tool == .text { onText(point); return }
+                    if tool == .text { onText(point, nil); return }
                     if tool == .number {
                         marks.append(makeMark(.number, at: point,
                                               label: String(marks.filter { $0.tool == .number }.count + 1)))
                         redoStack.removeAll()
+                        selectedMarkIndex = marks.count - 1
                         onChange()
                         return
                     }
@@ -282,6 +350,7 @@ final class CaptureSession {
             if draft.tool == .pen || draft.points.first != draft.points.last {
                 marks.append(draft)
                 redoStack.removeAll()
+                selectedMarkIndex = marks.count - 1
             }
             self.draft = nil
         }
@@ -304,19 +373,6 @@ final class CaptureSession {
         pinnedWindow = false
         hover(at: hoverPoint)
         onChange()
-    }
-
-    /// Samples the sRGB hex color under the given global point (for pixel loupe & quick color copy).
-    func sampleHex(at point: CGPoint) -> String? {
-        guard let screen = screens.first(where: { $0.rect.contains(point) }) else { return nil }
-        let px = Int((point.x - screen.rect.minX) * screen.scale)
-        let py = Int((point.y - screen.rect.minY) * screen.scale)
-        guard px >= 0, py >= 0, px < screen.image.width, py < screen.image.height,
-              let crop = screen.image.cropping(to: CGRect(x: px, y: py, width: 1, height: 1)),
-              let ctx = makeBitmap(width: 1, height: 1), let data = ctx.data else { return nil }
-        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let b = data.assumingMemoryBound(to: UInt8.self)
-        return String(format: "#%02X%02X%02X", b[0], b[1], b[2])
     }
 
     private func constrainSquare(from start: CGPoint, to end: CGPoint) -> CGPoint {

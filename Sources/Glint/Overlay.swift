@@ -9,6 +9,7 @@ final class CaptureWindow: NSPanel {
         if event.type == .keyDown, let session {
             if let editor = contentView as? OverlayView, editor.isEnteringText {
                 if event.keyCode == 53 { editor.finishText(commit: false); return }
+                if event.keyCode == 36 || event.keyCode == 76 { editor.finishText(commit: true); return }
                 super.sendEvent(event)
                 return
             }
@@ -26,21 +27,11 @@ final class CaptureWindow: NSPanel {
                 default: break
                 }
             } else if !flags.contains(.control), !flags.contains(.option),
-                      let key = event.charactersIgnoringModifiers?.lowercased() {
-                if !session.editing && session.mode == .region && key == "c",
-                   let hex = session.sampleHex(at: session.hoverPoint) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(hex, forType: .string)
-                    session.hintOverride = "已复制颜色 \(hex)"
-                    session.onChange()
-                    return
-                }
-                if session.editing {
-                    if let tool = MarkTool(rawValue: key) { session.use(tool); return }
-                    if key == "v" { session.tool = nil; session.selectedMarkIndex = nil; session.onChange(); return }
-                    if key == "i" { session.onPin(); return }
-                    if key == "x" { session.onRecognize(); return }
-                }
+                      let key = event.charactersIgnoringModifiers?.lowercased(), session.editing {
+                if let tool = MarkTool(rawValue: key) { session.use(tool); return }
+                if key == "v" { session.tool = nil; session.selectedMarkIndex = nil; session.onChange(); return }
+                if key == "i" { session.onPin(); return }
+                if key == "x" { session.onRecognize(); return }
             }
         }
         super.sendEvent(event)
@@ -54,8 +45,14 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     let shelf: ToolShelf
     let markup: MarkupShelf
     let optionsBar: MarkupOptionsBar
+
+    private let backdropView = NSImageView()
+    private let assetView = NSImageView()
+    private let canvasLayerView: OverlayCanvasView
+    private let markDeleteButton = MarkDeleteChip()
+
     private var gripStart: CGPoint = .zero
-    private var textEntry: (InlineTextField, CGPoint)?
+    private var textEntry: (field: InlineTextField, point: CGPoint, editingIndex: Int?)?
     var isEnteringText: Bool { textEntry != nil }
     private var tracking: NSTrackingArea?
     private var screen: ScreenFrame { session.screens[screenIndex] }
@@ -71,10 +68,42 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         shelf = ToolShelf(session: session)
         markup = MarkupShelf(session: session)
         optionsBar = MarkupOptionsBar(session: session)
-        super.init(frame: CGRect(origin: .zero, size: session.screens[screenIndex].rect.size))
+        canvasLayerView = OverlayCanvasView(session: session, screenIndex: screenIndex, safeRect: safeRect)
+        let size = session.screens[screenIndex].rect.size
+        super.init(frame: CGRect(origin: .zero, size: size))
+        wantsLayer = true
+
+        // GPU-cached frozen screen image (never redrawn on CPU during mouse movement)
+        backdropView.frame = bounds
+        backdropView.imageScaling = .scaleAxesIndependently
+        backdropView.image = NSImage(cgImage: session.screens[screenIndex].image, size: size)
+        addSubview(backdropView)
+
+        assetView.imageScaling = .scaleAxesIndependently
+        assetView.isHidden = true
+        addSubview(assetView)
+
+        canvasLayerView.frame = bounds
+        canvasLayerView.shelfFrameProvider = { [weak self] in
+            guard let self else { return .zero }
+            return self.session.editing ? self.markup.frame : self.shelf.frame
+        }
+        canvasLayerView.editingTextIndexProvider = { [weak self] in self?.textEntry?.editingIndex }
+        addSubview(canvasLayerView)
+
+        markDeleteButton.target = self
+        markDeleteButton.action = #selector(deleteSelected)
+        markDeleteButton.isHidden = true
+        addSubview(markDeleteButton)
+
         addSubview(shelf)
         addSubview(markup)
         addSubview(optionsBar)
+
+        optionsBar.onStyleChange = { [weak self] in
+            self?.syncLiveTextStyle()
+        }
+
         markup.configureGrip { [weak self] location, start in
             guard let self else { return }
             let p = self.convert(location, from: nil)
@@ -92,6 +121,14 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func refresh() {
+        if let asset = session.asset {
+            assetView.image = NSImage(cgImage: asset.image, size: asset.rect.size)
+            assetView.frame = asset.rect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+            assetView.isHidden = false
+        } else {
+            assetView.isHidden = true
+        }
+
         let active = screenIndex == session.toolbarScreen
         shelf.isHidden = !active || session.gesture != nil || session.editing
         let gestureKeepsTools: Bool
@@ -111,12 +148,16 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             markup.layoutSubtreeIfNeeded()
             markup.refresh()
         }
-        if !markup.isHidden, let tool = session.tool, tool.hasWidth || tool.hasColor {
-            let width = optionsBar.preferredWidth(for: tool)
+        if !markup.isHidden, let optTool = session.optionsTool, optTool.hasWidth || optTool.hasColor {
+            let width = optionsBar.preferredWidth(for: optTool)
             let height = MarkupOptionsBar.totalHeight
             let visible = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
             let anchorX = markup.frame.minX + (markup.activeToolMidX() ?? 60)
-            let subX = min(max(visible.minX + 12, markup.frame.minX), visible.maxX - width - 12)
+            // Center naturally beneath the active tool while staying cleanly inside the visible screen
+            let desiredX = anchorX - width / 2
+            let minX = max(visible.minX + 12, markup.frame.minX)
+            let maxX = min(visible.maxX - width - 12, markup.frame.maxX - width)
+            let subX = maxX >= minX ? min(max(minX, desiredX), maxX) : max(visible.minX + 12, min(desiredX, visible.maxX - width - 12))
             let belowY = markup.frame.maxY + 4
             let placeBelow = belowY + height <= visible.maxY - 8
             let subY = placeBelow ? belowY : markup.frame.minY - height - 4
@@ -141,15 +182,189 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             shelf.frame = rect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
             shelf.refresh()
         }
-        needsDisplay = true
+
+        // Position corner delete chip on the currently selected mark (when not actively dragging/typing)
+        if session.editing, session.gesture == nil, !isEnteringText,
+           let idx = session.selectedMarkIndex, session.marks.indices.contains(idx) {
+            let localBox = session.marks[idx].boundingBox.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+            markDeleteButton.frame = CGRect(x: localBox.maxX - 9, y: localBox.minY - 9, width: 18, height: 18)
+            markDeleteButton.isHidden = false
+        } else {
+            markDeleteButton.isHidden = true
+        }
+
+        canvasLayerView.needsDisplay = true
     }
+
+    @objc private func deleteSelected() {
+        _ = session.deleteSelectedMark()
+        window?.makeFirstResponder(self)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseMoved, .cursorUpdate, .inVisibleRect],
+                                  owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func cursorUpdate(with event: NSEvent) { updateCursor(event) }
+
+    private func updateCursor(_ event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        if !markup.isHidden && markup.frame.contains(loc) { NSCursor.arrow.set(); return }
+        if !optionsBar.isHidden && optionsBar.frame.contains(loc) { NSCursor.arrow.set(); return }
+        if !shelf.isHidden && shelf.frame.contains(loc) { NSCursor.arrow.set(); return }
+        if !markDeleteButton.isHidden && markDeleteButton.frame.contains(loc) { NSCursor.pointingHand.set(); return }
+        if !session.editing && (session.mode == .window || session.mode == .display) {
+            NSCursor.pointingHand.set()
+            return
+        }
+        if let selection = session.validSelection {
+            let p = point(event)
+            switch BoxHandle.hit(p, in: selection) {
+            case .n, .s: NSCursor.resizeUpDown.set(); return
+            case .e, .w: NSCursor.resizeLeftRight.set(); return
+            case .nw, .ne, .sw, .se: NSCursor.crosshair.set(); return
+            case nil:
+                if selection.contains(p) {
+                    if session.tool == .text {
+                        if session.marks.contains(where: { $0.tool == .text && $0.hitTest(p) }) {
+                            NSCursor.openHand.set()
+                        } else {
+                            NSCursor.iBeam.set()
+                        }
+                        return
+                    }
+                    if session.tool == nil { NSCursor.openHand.set(); return }
+                }
+            }
+        }
+        NSCursor.crosshair.set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateCursor(event)
+        if shelf.isHidden || !shelf.frame.contains(convert(event.locationInWindow, from: nil)) {
+            session.hover(at: point(event))
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        // Clicking inside optionsBar while typing text should NOT commit & dismiss the live text box!
+        if !optionsBar.isHidden && optionsBar.frame.contains(loc) { return }
+        finishText(commit: true)
+        window?.makeFirstResponder(self)
+        session.begin(at: point(event), clicks: event.clickCount)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        session.drag(to: point(event), shift: event.modifierFlags.contains(.shift))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        session.end(at: point(event), shift: event.modifierFlags.contains(.shift))
+        updateCursor(event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        // Right-clicking an existing mark deletes it immediately; otherwise cancels capture
+        let p = point(event)
+        if session.editing, let idx = session.marks.indices.reversed().first(where: { session.marks[$0].hitTest(p) }) {
+            session.selectedMarkIndex = idx
+            _ = session.deleteSelectedMark()
+            return
+        }
+        session.onCancel()
+    }
+
+    func enterText(at point: CGPoint, editing index: Int? = nil) {
+        finishText(commit: true)
+        let existing = index.flatMap { session.marks.indices.contains($0) ? session.marks[$0] : nil }
+        let color = existing?.color ?? session.ink[.text] ?? MarkTool.text.defaultColor
+        let width = existing?.width ?? session.thickness
+        let fontSize = MarkTool.textFontSize(for: width)
+        let field = InlineTextField(color: color, fontSize: fontSize)
+        if let existing { field.stringValue = existing.label }
+        let height = ceil(fontSize * 1.38) + 8
+        let initialW = max(120, ceil((field.stringValue as NSString).size(withAttributes: [.font: field.font!]).width) + 28)
+        let x = min(max(8, point.x - screen.rect.minX - 2), bounds.width - initialW - 8)
+        let y = min(max(8, point.y - screen.rect.minY - 2), bounds.height - height - 8)
+        field.frame = CGRect(x: x, y: y, width: initialW, height: height)
+        field.delegate = self
+        textEntry = (field, point, index)
+        addSubview(field)
+        window?.makeFirstResponder(field)
+        canvasLayerView.needsDisplay = true
+    }
+
+    private func syncLiveTextStyle() {
+        guard let entry = textEntry else { return }
+        let color = session.ink[.text] ?? MarkTool.text.defaultColor
+        let fontSize = MarkTool.textFontSize(for: session.thickness)
+        entry.field.textColor = color
+        entry.field.font = .systemFont(ofSize: fontSize, weight: .semibold)
+        entry.field.frame.size.height = ceil(fontSize * 1.38) + 8
+        resizeTextField(entry.field)
+        window?.makeFirstResponder(entry.field)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let entry = textEntry else { return }
+        resizeTextField(entry.field)
+    }
+
+    private func resizeTextField(_ field: InlineTextField) {
+        let font = field.font ?? NSFont.systemFont(ofSize: 19, weight: .semibold)
+        let text = field.stringValue.isEmpty ? "输入文字" : field.stringValue
+        let measured = (text as NSString).size(withAttributes: [.font: font]).width
+        field.frame.size.width = min(bounds.width - field.frame.minX - 12, max(110, ceil(measured) + 26))
+    }
+
+    func finishText(commit: Bool) {
+        guard let entry = textEntry else { return }
+        textEntry = nil
+        let value = entry.field.stringValue
+        entry.field.removeFromSuperview()
+        if commit { session.addText(value, at: entry.point, replacing: entry.editingIndex) }
+        window?.makeFirstResponder(self)
+        canvasLayerView.needsDisplay = true
+    }
+
+    private func point(_ event: NSEvent) -> CGPoint {
+        let p = convert(event.locationInWindow, from: nil)
+        return CGPoint(x: p.x + screen.rect.minX, y: p.y + screen.rect.minY)
+    }
+}
+
+/// Lightweight transparent drawing layer for dim scrim, selection handles, and vector annotations.
+private final class OverlayCanvasView: NSView {
+    let session: CaptureSession
+    let screenIndex: Int
+    let safeRect: CGRect
+    var shelfFrameProvider: () -> CGRect = { .zero }
+    var editingTextIndexProvider: () -> Int? = { nil }
+    private var screen: ScreenFrame { session.screens[screenIndex] }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    init(session: CaptureSession, screenIndex: Int, safeRect: CGRect) {
+        self.session = session
+        self.screenIndex = screenIndex
+        self.safeRect = safeRect
+        super.init(frame: CGRect(origin: .zero, size: session.screens[screenIndex].rect.size))
+    }
+    required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        drawTopDown(screen.image, in: context, rect: bounds)
-        if let asset = session.asset {
-            drawTopDown(asset.image, in: context, rect: asset.rect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY))
-        }
         let output = session.outputRect ?? (session.mode == .window ? nil : session.selection)
         let local = output?.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
         context.saveGState()
@@ -161,12 +376,15 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         context.setFillColor(CGColor(srgbRed: 0.025, green: 0.04, blue: 0.08, alpha: 0.50))
         context.drawPath(using: .eoFill)
         context.restoreGState()
+
         if session.editing, let output {
+            let hiddenIndex = editingTextIndexProvider()
+            let visibleMarks = session.marks.enumerated().compactMap { $0.offset == hiddenIndex ? nil : $0.element }
             context.saveGState()
             context.translateBy(x: -screen.rect.minX, y: -screen.rect.minY)
             context.clip(to: output)
-            drawMarks(session.marks + (session.draft.map { [$0] } ?? []), in: context, sources: session.sources)
-            if let idx = session.selectedMarkIndex, session.marks.indices.contains(idx) {
+            drawMarks(visibleMarks + (session.draft.map { [$0] } ?? []), in: context, sources: session.sources)
+            if let idx = session.selectedMarkIndex, idx != hiddenIndex, session.marks.indices.contains(idx) {
                 let box = session.marks[idx].boundingBox
                 context.setStrokeColor(frameBlue.cgColor)
                 context.setLineWidth(1.2)
@@ -183,121 +401,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             if session.gesture == nil && (output == nil || session.hintOverride != nil) {
                 drawHint()
             }
-            if shouldShowLoupe() {
-                drawLoupe(in: context)
-            }
         }
-    }
-
-    private func shouldShowLoupe() -> Bool {
-        guard screen.rect.contains(session.hoverPoint) else { return false }
-        let localHover = CGPoint(x: session.hoverPoint.x - screen.rect.minX,
-                                 y: session.hoverPoint.y - screen.rect.minY)
-        if !shelf.isHidden && shelf.frame.insetBy(dx: -8, dy: -8).contains(localHover) { return false }
-        switch session.gesture {
-        case .select, .resize: return true
-        case nil: return !session.editing && session.mode == .region
-        default: return false
-        }
-    }
-
-    private func drawLoupe(in context: CGContext) {
-        let local = CGPoint(x: session.hoverPoint.x - screen.rect.minX,
-                            y: session.hoverPoint.y - screen.rect.minY)
-        let cardW: CGFloat = 122
-        let previewH: CGFloat = 68
-        let footerH: CGFloat = 38
-        let cardH = previewH + footerH
-        let visible = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
-
-        var x = local.x + 18
-        var y = local.y + 18
-        if x + cardW > visible.maxX - 10 { x = local.x - cardW - 18 }
-        if y + cardH > visible.maxY - 10 { y = local.y - cardH - 18 }
-        let card = CGRect(x: x, y: y, width: cardW, height: cardH)
-
-        // Card backdrop + shadow
-        context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: 4), blur: 14,
-                          color: NSColor.black.withAlphaComponent(0.42).cgColor)
-        NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.94).setFill()
-        rounded(card, 10).fill()
-        context.restoreGState()
-
-        // Zoomed pixel sample (15×9 source pixels -> crisp nearest-neighbor)
-        let previewRect = CGRect(x: card.minX + 1, y: card.minY + 1, width: cardW - 2, height: previewH - 1)
-        let scale = screen.scale
-        let sampleW = 15, sampleH = 9
-        let cx = Int(local.x * scale), cy = Int(local.y * scale)
-        let cropRect = CGRect(x: max(0, min(screen.image.width - sampleW, cx - sampleW / 2)),
-                              y: max(0, min(screen.image.height - sampleH, cy - sampleH / 2)),
-                              width: sampleW, height: sampleH)
-        if let zoomed = screen.image.cropping(to: cropRect) {
-            context.saveGState()
-            rounded(previewRect, 9).addClip()
-            context.interpolationQuality = .none
-            drawTopDown(zoomed, in: context, rect: previewRect)
-
-            // Center crosshair reticle
-            let midX = previewRect.midX, midY = previewRect.midY
-            context.setStrokeColor(frameBlue.withAlphaComponent(0.85).cgColor)
-            context.setLineWidth(1)
-            context.move(to: CGPoint(x: previewRect.minX, y: midY))
-            context.addLine(to: CGPoint(x: previewRect.maxX, y: midY))
-            context.move(to: CGPoint(x: midX, y: previewRect.minY))
-            context.addLine(to: CGPoint(x: midX, y: previewRect.maxY))
-            context.strokePath()
-            context.setStrokeColor(NSColor.white.cgColor)
-            context.stroke(CGRect(x: midX - 4, y: midY - 4, width: 8, height: 8))
-            context.restoreGState()
-        }
-
-        // Hairline between preview and footer
-        NSColor.white.withAlphaComponent(0.12).setFill()
-        CGRect(x: card.minX, y: card.minY + previewH, width: cardW, height: 1).fill()
-
-        // Footer: coordinates + sampled hex color
-        let hex = session.sampleHex(at: session.hoverPoint) ?? "#000000"
-        let coord = "\(Int(local.x * scale)), \(Int(local.y * scale))"
-        let coordAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.68)
-        ]
-        (coord as NSString).draw(at: CGPoint(x: card.minX + 8, y: card.minY + previewH + 5), withAttributes: coordAttrs)
-
-        // Tiny color swatch + hex + "C" copy badge
-        let swatchColor = colorFromHex(hex)
-        let dotRect = CGRect(x: card.minX + 8, y: card.minY + previewH + 21, width: 9, height: 9)
-        swatchColor.setFill()
-        rounded(dotRect, 2.5).fill()
-        NSColor.white.withAlphaComponent(0.35).setStroke()
-        rounded(dotRect, 2.5).stroke()
-
-        let hexAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.95)
-        ]
-        (hex as NSString).draw(at: CGPoint(x: card.minX + 21, y: card.minY + previewH + 19), withAttributes: hexAttrs)
-
-        let copyTagAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 9, weight: .medium),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.50)
-        ]
-        ("C 复制" as NSString).draw(at: CGPoint(x: card.maxX - 32, y: card.minY + previewH + 20), withAttributes: copyTagAttrs)
-
-        // Outer hairline border
-        NSColor.white.withAlphaComponent(0.18).setStroke()
-        let border = rounded(card.insetBy(dx: 0.5, dy: 0.5), 10)
-        border.lineWidth = 1
-        border.stroke()
-    }
-
-    private func colorFromHex(_ hex: String) -> NSColor {
-        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        guard let value = UInt32(clean, radix: 16) else { return .black }
-        return NSColor(srgbRed: CGFloat((value >> 16) & 255) / 255,
-                       green: CGFloat((value >> 8) & 255) / 255,
-                       blue: CGFloat(value & 255) / 255, alpha: 1)
     }
 
     private func drawSelection(_ rect: CGRect, in context: CGContext) {
@@ -360,7 +464,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         let size = (text as NSString).size(withAttributes: attrs)
         let pillWidth = size.width + 22
         let pillHeight: CGFloat = 24
-        let bar = session.editing ? markup.frame : shelf.frame
+        let bar = shelfFrameProvider()
         let x = max(8, min(bar.midX - pillWidth / 2, bounds.width - pillWidth - 8))
         let y = bar.minY > 36 ? bar.minY - 32 : bar.maxY + 8
         let pill = CGRect(x: x, y: y, width: pillWidth, height: pillHeight)
@@ -372,116 +476,78 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         shape.stroke()
         (text as NSString).draw(at: CGPoint(x: x + 11, y: y + (pillHeight - size.height) / 2), withAttributes: attrs)
     }
+}
+
+/// Transparent, background-free WYSIWYG inline text editor with a crisp dashed blue outline (Figma / Feishu style).
+final class InlineTextField: NSTextField {
+    private let dashedBorder = CAShapeLayer()
+
+    init(color: NSColor, fontSize: CGFloat) {
+        super.init(frame: .zero)
+        font = .systemFont(ofSize: fontSize, weight: .semibold)
+        textColor = color
+        placeholderString = "输入文字"
+        isBordered = false
+        drawsBackground = false
+        backgroundColor = .clear
+        focusRingType = .none
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+
+        dashedBorder.fillColor = NSColor.clear.cgColor
+        dashedBorder.strokeColor = frameBlue.withAlphaComponent(0.9).cgColor
+        dashedBorder.lineWidth = 1.2
+        dashedBorder.lineDashPattern = [4, 3]
+        layer?.addSublayer(dashedBorder)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        dashedBorder.frame = bounds
+        dashedBorder.path = CGPath(roundedRect: bounds.insetBy(dx: 0.6, dy: 0.6), cornerWidth: 4, cornerHeight: 4, transform: nil)
+    }
+}
+
+/// Compact 18×18 floating delete button anchored to the top-right corner of the selected annotation.
+private final class MarkDeleteChip: NSButton {
+    private var hover = false
+    private var tracking: NSTrackingArea?
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        toolTip = "删除标注 (⌫)"
+        setAccessibilityLabel("删除标注")
+    }
+    required init?(coder: NSCoder) { fatalError() }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseMoved, .cursorUpdate, .inVisibleRect],
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                   owner: self)
         addTrackingArea(area)
         tracking = area
     }
 
-    override func cursorUpdate(with event: NSEvent) { updateCursor(event) }
+    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
 
-    private func updateCursor(_ event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
-        if !markup.isHidden && markup.frame.contains(loc) { NSCursor.arrow.set(); return }
-        if !optionsBar.isHidden && optionsBar.frame.contains(loc) { NSCursor.arrow.set(); return }
-        if !shelf.isHidden && shelf.frame.contains(loc) { NSCursor.arrow.set(); return }
-        if !session.editing && (session.mode == .window || session.mode == .display) {
-            NSCursor.pointingHand.set()
-            return
-        }
-        if let selection = session.validSelection {
-            let p = point(event)
-            switch BoxHandle.hit(p, in: selection) {
-            case .n, .s: NSCursor.resizeUpDown.set(); return
-            case .e, .w: NSCursor.resizeLeftRight.set(); return
-            case .nw, .ne, .sw, .se: NSCursor.crosshair.set(); return
-            case nil:
-                if selection.contains(p) {
-                    if session.tool == .text { NSCursor.iBeam.set(); return }
-                    if session.tool == nil { NSCursor.openHand.set(); return }
-                }
-            }
-        }
-        NSCursor.crosshair.set()
-    }
+    override func draw(_ dirtyRect: NSRect) {
+        let bg = hover ? glintRed : NSColor(srgbRed: 0.12, green: 0.14, blue: 0.19, alpha: 0.92)
+        bg.setFill()
+        NSBezierPath(ovalIn: bounds).fill()
+        NSColor.white.withAlphaComponent(0.85).setStroke()
+        let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.75, dy: 0.75))
+        ring.lineWidth = 1.1
+        ring.stroke()
 
-    override func mouseMoved(with event: NSEvent) {
-        updateCursor(event)
-        if shelf.isHidden || !shelf.frame.contains(convert(event.locationInWindow, from: nil)) {
-            session.hover(at: point(event))
+        if let xmark = symbol("xmark", "", size: 8.5, weight: .bold) {
+            let r = CGRect(x: (bounds.width - xmark.size.width) / 2, y: (bounds.height - xmark.size.height) / 2,
+                           width: xmark.size.width, height: xmark.size.height)
+            drawTinted(xmark, in: r, color: .white)
         }
     }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {
-        finishText(commit: true)
-        window?.makeFirstResponder(self)
-        session.begin(at: point(event), clicks: event.clickCount)
-    }
-    override func mouseDragged(with event: NSEvent) {
-        session.drag(to: point(event), shift: event.modifierFlags.contains(.shift))
-    }
-    override func mouseUp(with event: NSEvent) {
-        session.end(at: point(event), shift: event.modifierFlags.contains(.shift))
-        updateCursor(event)
-    }
-    override func rightMouseDown(with event: NSEvent) { session.onCancel() }
-
-    func enterText(at point: CGPoint) {
-        finishText(commit: true)
-        let color = session.ink[.text] ?? MarkTool.text.defaultColor
-        let fontSize = MarkTool.textFontSize(for: session.thickness)
-        let field = InlineTextField(color: color, fontSize: fontSize)
-        let height = ceil(fontSize * 1.45) + 8
-        let x = min(max(8, point.x - screen.rect.minX - 4), bounds.width - 180)
-        let y = min(max(8, point.y - screen.rect.minY - 4), bounds.height - height - 8)
-        field.frame = CGRect(x: x, y: y, width: 170, height: height)
-        field.delegate = self
-        textEntry = (field, point)
-        addSubview(field)
-        window?.makeFirstResponder(field)
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        guard let (field, _) = textEntry else { return }
-        let measured = (field.stringValue as NSString).size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 18)]).width
-        let newWidth = min(bounds.width - field.frame.minX - 12, max(170, ceil(measured) + 32))
-        field.frame.size.width = newWidth
-    }
-
-    func controlTextDidEndEditing(_ obj: Notification) { finishText(commit: true) }
-
-    func finishText(commit: Bool) {
-        guard let (field, point) = textEntry else { return }
-        textEntry = nil
-        if commit { session.addText(field.stringValue, at: point) }
-        field.removeFromSuperview()
-    }
-
-    private func point(_ event: NSEvent) -> CGPoint {
-        let p = convert(event.locationInWindow, from: nil)
-        return CGPoint(x: p.x + screen.rect.minX, y: p.y + screen.rect.minY)
-    }
-}
-
-final class InlineTextField: NSTextField {
-    init(color: NSColor, fontSize: CGFloat) {
-        super.init(frame: .zero)
-        font = .systemFont(ofSize: fontSize, weight: .semibold)
-        textColor = color
-        placeholderString = "输入文字，回车确认"
-        isBordered = false
-        drawsBackground = false
-        focusRingType = .none
-        wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.backgroundColor = NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.42).cgColor
-        layer?.borderWidth = 1.2
-        layer?.borderColor = frameBlue.withAlphaComponent(0.85).cgColor
-    }
-    required init?(coder: NSCoder) { fatalError() }
 }
