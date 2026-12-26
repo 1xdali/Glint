@@ -400,14 +400,14 @@ final class ToolbarButton: NSButton {
 
         let tint: NSColor = primary && isEnabled ? .white : chosen ? selectedColor :
             (isEnabled ? accent ?? .labelColor : .tertiaryLabelColor)
-        let iconSide: CGFloat = primary ? 13 : 18
+        let iconSide: CGFloat = primary ? 14 : 21
         let labelFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
         let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: tint]
         let textSize = (title as NSString).size(withAttributes: attrs)
         let total = iconSide + (primary ? textSize.width + 4 : 0)
         let left = (bounds.width - total) / 2
         let iconRect = CGRect(x: left, y: (bounds.height - iconSide) / 2, width: iconSide, height: iconSide)
-        if !DuotoneIcons.draw(iconName, in: iconRect, primary: tint, secondaryAlpha: chosen ? 0.28 : 0.20),
+        if !DuotoneIcons.draw(iconName, in: iconRect, primary: tint, secondaryAlpha: chosen ? 0.25 : 0.18),
            let image {
             let fallback = CGRect(x: left, y: (bounds.height - image.size.height) / 2,
                                   width: image.size.width, height: image.size.height)
