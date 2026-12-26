@@ -4,8 +4,8 @@ import ServiceManagement
 @MainActor
 final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private enum Layout {
-        static let width: CGFloat = 520
-        static let height: CGFloat = 446
+        static let width: CGFloat = 524
+        static let height: CGFloat = 438
         static let margin: CGFloat = 22
         static var innerWidth: CGFloat { width - margin * 2 }
     }
@@ -23,6 +23,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private let directoryChoose = ActionPillButton(title: "选取…", style: .secondary)
     private var resetDirectory = NSButton()
     private var ruleField = NSTextField()
+    private var dateChip = MiniTokenChip(title: "{date}", target: nil, action: nil)
+    private var timeChip = MiniTokenChip(title: "{time}", target: nil, action: nil)
     private var example = NSTextField(labelWithString: "")
     private var monitor: Any?
     private let loginSwitch = NSSwitch()
@@ -42,7 +44,9 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         self.preferences = preferences
         self.permissionCheck = permissionCheck
         let bounds = CGRect(x: 0, y: 0, width: Layout.width, height: Layout.height)
-        window = NSWindow(contentRect: bounds, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: bounds,
+                          styleMask: [.titled, .closable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
         content = CraftCanvasView(frame: bounds)
         super.init()
         window.title = "Glint 设置"
@@ -52,33 +56,36 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         window.delegate = self
         window.contentView = content
 
-        // 1. Minimalist Brand Header
-        let iconView = NSImageView(image: GlintIcon.selected.image(size: 80))
+        // 1. Unified Brand Header (positioned cleanly below traffic lights)
+        let headerY: CGFloat = 34
+        let iconView = NSImageView(image: GlintIcon.selected.image(size: 84))
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.frame = CGRect(x: Layout.margin, y: 18, width: 40, height: 40)
+        iconView.frame = CGRect(x: Layout.margin, y: headerY, width: 42, height: 42)
         content.addSubview(iconView)
 
+        let titleFont = NSFont.systemFont(ofSize: 16.5, weight: .semibold)
         let title = NSTextField(labelWithString: "Glint")
-        title.font = .systemFont(ofSize: 16, weight: .semibold)
-        title.frame = CGRect(x: 72, y: 19, width: 46, height: 21)
+        title.font = titleFont
+        let titleW = ceil(("Glint" as NSString).size(withAttributes: [.font: titleFont]).width) + 2
+        title.frame = CGRect(x: 74, y: headerY + 2, width: titleW, height: 22)
         content.addSubview(title)
 
         let versionTag = VersionTag(text: "v\(Self.appVersion)")
-        versionTag.frame.origin = CGPoint(x: 118, y: 21)
+        versionTag.frame.origin = CGPoint(x: title.frame.maxX + 8, y: headerY + 4)
         content.addSubview(versionTag)
 
-        let subtitle = NSTextField(labelWithString: "原生截图与标注工具")
+        let subtitle = NSTextField(labelWithString: "轻量原生截图与标注工具")
         subtitle.font = .systemFont(ofSize: 11.5)
         subtitle.textColor = .secondaryLabelColor
-        subtitle.frame = CGRect(x: 72, y: 41, width: 160, height: 15)
+        subtitle.frame = CGRect(x: 74, y: headerY + 24, width: 180, height: 15)
         content.addSubview(subtitle)
 
         permissionButton.target = self
         permissionButton.action = #selector(openPermission)
-        permissionButton.frame = CGRect(x: Layout.width - Layout.margin - 148, y: 26, width: 148, height: 24)
+        permissionButton.frame = CGRect(x: Layout.width - Layout.margin - 156, y: headerY + 9, width: 156, height: 24)
         content.addSubview(permissionButton)
 
-        // 2. 2-Up Tactile Bento Shortcut Cards (Capture Tool on left, Fullscreen on right)
+        // 2. 2-Up Tactile Bento Shortcut Cards
         let cardGap: CGFloat = 12
         let cardW = (Layout.innerWidth - cardGap) / 2
         let orderedActions: [(ShortcutAction, String, String)] = [
@@ -89,7 +96,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
             let x = Layout.margin + CGFloat(i) * (cardW + cardGap)
             let card = ShortcutBentoCard(title: action.title, subtitle: desc, symbol: icon,
                                          shortcut: preferences.shortcut(action).display)
-            card.frame = CGRect(x: x, y: 76, width: cardW, height: 92)
+            card.frame = CGRect(x: x, y: 92, width: cardW, height: 92)
             card.onRecord = { [weak self] in self?.startRecording(action) }
             card.onReset = { [weak self] in self?.resetShortcut(action) }
             content.addSubview(card)
@@ -97,8 +104,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         }
 
         // 3. Unified Storage & Naming Card
-        let storageCard = CraftCardView(frame: CGRect(x: Layout.margin, y: 180,
-                                                      width: Layout.innerWidth, height: 144))
+        let storageCard = CraftCardView(frame: CGRect(x: Layout.margin, y: 196,
+                                                      width: Layout.innerWidth, height: 126))
         content.addSubview(storageCard)
 
         // Row A: Save Location
@@ -135,7 +142,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         // Inset Hairline
         storageCard.addSubview(HairlineView(frame: CGRect(x: 16, y: 50, width: Layout.innerWidth - 32, height: 1)))
 
-        // Row B: File Naming
+        // Row B: File Naming (compact inline preview + right-aligned token chips!)
         addMonochromeIcon("doc.text", at: CGPoint(x: 16, y: 67), in: storageCard)
         let nameTitle = NSTextField(labelWithString: "文件命名")
         nameTitle.font = .systemFont(ofSize: 13, weight: .medium)
@@ -146,7 +153,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         storageCard.addSubview(fieldShell)
 
         ruleField = NSTextField(string: preferences.rule)
-        ruleField.frame = CGRect(x: 10, y: 5, width: fieldShell.bounds.width - 20, height: 18)
+        ruleField.frame = CGRect(x: 10, y: 5.5, width: fieldShell.bounds.width - 20, height: 17)
         ruleField.font = .systemFont(ofSize: 12.5)
         ruleField.isBordered = false
         ruleField.drawsBackground = false
@@ -155,36 +162,37 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         ruleField.delegate = self
         fieldShell.addSubview(ruleField)
 
-        let dateChip = MiniTokenChip(title: "+ {date}", target: self, action: #selector(insertDateToken))
-        dateChip.frame = CGRect(x: 120, y: 97, width: 58, height: 20)
-        storageCard.addSubview(dateChip)
-
-        let timeChip = MiniTokenChip(title: "+ {time}", target: self, action: #selector(insertTimeToken))
-        timeChip.frame = CGRect(x: dateChip.frame.maxX + 6, y: 97, width: 58, height: 20)
+        // Live preview on left + interactive token chips on right of the same clean row
+        timeChip = MiniTokenChip(title: "{time}", target: self, action: #selector(insertTimeToken))
+        timeChip.frame = CGRect(x: Layout.innerWidth - 62, y: 97, width: 48, height: 19)
         storageCard.addSubview(timeChip)
+
+        dateChip = MiniTokenChip(title: "{date}", target: self, action: #selector(insertDateToken))
+        dateChip.frame = CGRect(x: timeChip.frame.minX - 54, y: 97, width: 48, height: 19)
+        storageCard.addSubview(dateChip)
 
         example = NSTextField(labelWithString: "")
         example.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
-        example.textColor = .tertiaryLabelColor
+        example.textColor = .secondaryLabelColor
         example.lineBreakMode = .byTruncatingMiddle
-        example.frame = CGRect(x: 121, y: 122, width: Layout.innerWidth - 136, height: 15)
+        example.frame = CGRect(x: 122, y: 99, width: dateChip.frame.minX - 130, height: 15)
         storageCard.addSubview(example)
 
         // 4. Compact Launch-at-Login Card
-        let loginCard = CraftCardView(frame: CGRect(x: Layout.margin, y: 336,
+        let loginCard = CraftCardView(frame: CGRect(x: Layout.margin, y: 334,
                                                     width: Layout.innerWidth, height: 56))
         content.addSubview(loginCard)
 
         addMonochromeIcon("power", at: CGPoint(x: 16, y: 20), in: loginCard)
         let loginTitle = NSTextField(labelWithString: "登录时自动启动")
         loginTitle.font = .systemFont(ofSize: 13, weight: .medium)
-        loginTitle.frame = CGRect(x: 42, y: 12, width: 140, height: 17)
+        loginTitle.frame = CGRect(x: 42, y: 11, width: 140, height: 17)
         loginCard.addSubview(loginTitle)
 
         let loginSub = NSTextField(labelWithString: "静默驻留菜单栏，随时响应快捷键")
         loginSub.font = .systemFont(ofSize: 11)
-        loginSub.textColor = .tertiaryLabelColor
-        loginSub.frame = CGRect(x: 42, y: 31, width: 220, height: 15)
+        loginSub.textColor = .secondaryLabelColor
+        loginSub.frame = CGRect(x: 42, y: 30, width: 220, height: 15)
         loginCard.addSubview(loginSub)
 
         loginSwitch.controlSize = .small
@@ -213,21 +221,21 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         // 5. Editorial Privacy & Version Footer
         if let shield = symbol("lock.shield", "", size: 11, weight: .medium) {
             let shieldView = NSImageView(image: shield)
-            shieldView.contentTintColor = .tertiaryLabelColor
-            shieldView.frame = CGRect(x: Layout.margin + 2, y: 413, width: 13, height: 13)
+            shieldView.contentTintColor = .secondaryLabelColor
+            shieldView.frame = CGRect(x: Layout.margin + 2, y: 408, width: 13, height: 13)
             content.addSubview(shieldView)
         }
         let privacyNote = NSTextField(labelWithString: "100% 本地离线运行 · 无网络请求")
         privacyNote.font = .systemFont(ofSize: 11)
-        privacyNote.textColor = .tertiaryLabelColor
-        privacyNote.frame = CGRect(x: Layout.margin + 19, y: 411, width: 240, height: 16)
+        privacyNote.textColor = .secondaryLabelColor
+        privacyNote.frame = CGRect(x: Layout.margin + 19, y: 406, width: 240, height: 16)
         content.addSubview(privacyNote)
 
-        let buildMeta = NSTextField(labelWithString: "Glint \(Self.appVersion) (\(Self.appBuild))")
+        let buildMeta = NSTextField(labelWithString: "Glint \(Self.appVersion) (Build \(Self.appBuild))")
         buildMeta.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        buildMeta.textColor = .tertiaryLabelColor
+        buildMeta.textColor = .secondaryLabelColor
         buildMeta.alignment = .right
-        buildMeta.frame = CGRect(x: Layout.width - Layout.margin - 150, y: 411, width: 150, height: 16)
+        buildMeta.frame = CGRect(x: Layout.width - Layout.margin - 170, y: 406, width: 170, height: 16)
         content.addSubview(buildMeta)
 
         refreshShortcuts()
@@ -355,13 +363,19 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     func controlTextDidChange(_ obj: Notification) { updateExample(persist: true) }
     func controlTextDidEndEditing(_ obj: Notification) { ruleField.stringValue = preferences.rule }
 
-    @objc private func insertDateToken() { appendToken("{date}") }
-    @objc private func insertTimeToken() { appendToken("{time}") }
+    @objc private func insertDateToken() { toggleToken("{date}") }
+    @objc private func insertTimeToken() { toggleToken("{time}") }
 
-    private func appendToken(_ token: String) {
+    private func toggleToken(_ token: String) {
         let current = ruleField.stringValue
-        guard !current.contains(token) else { return }
-        ruleField.stringValue = current.isEmpty ? token : "\(current) \(token)"
+        if current.contains(token) {
+            let cleaned = current.replacingOccurrences(of: token, with: "")
+                .replacingOccurrences(of: "  ", with: " ")
+                .trimmingCharacters(in: .whitespaces)
+            ruleField.stringValue = cleaned.isEmpty ? "Glint" : cleaned
+        } else {
+            ruleField.stringValue = current.isEmpty ? token : "\(current) \(token)"
+        }
         updateExample(persist: true)
     }
 
@@ -396,8 +410,10 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 
     private func updateExample(persist: Bool) {
         if persist { preferences.rule = ruleField.stringValue }
-        example.stringValue = PNGFiles.stem(rule: preferences.rule) + ".png"
-        ruleField.toolTip = "支持 {date} 日期、{time} 时间"
+        example.stringValue = "→ " + PNGFiles.stem(rule: preferences.rule) + ".png"
+        dateChip.active = ruleField.stringValue.contains("{date}")
+        timeChip.active = ruleField.stringValue.contains("{time}")
+        ruleField.toolTip = "点击右侧 {date} / {time} 标签快速开关日期时间"
     }
 }
 
@@ -406,17 +422,38 @@ private final class CraftCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let dark = GlintTheme.isDark(effectiveAppearance)
         (dark ? NSColor(srgbRed: 0.082, green: 0.088, blue: 0.105, alpha: 1)
-              : NSColor(srgbRed: 0.968, green: 0.971, blue: 0.978, alpha: 1)).setFill()
+              : NSColor(srgbRed: 0.958, green: 0.962, blue: 0.972, alpha: 1)).setFill()
         bounds.fill()
     }
 }
 
 private final class CraftCardView: NSView {
     override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
     override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
         let shape = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 12)
-        GlintTheme.cardFill.setFill()
-        shape.fill()
+        if !dark {
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowOffset = CGSize(width: 0, height: -1)
+            shadow.shadowBlurRadius = 4
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.045)
+            shadow.set()
+            GlintTheme.cardFill.setFill()
+            shape.fill()
+            NSGraphicsContext.restoreGraphicsState()
+        } else {
+            GlintTheme.cardFill.setFill()
+            shape.fill()
+        }
         GlintTheme.cardBorder.setStroke()
         shape.lineWidth = 1
         shape.stroke()
@@ -428,8 +465,8 @@ private final class InputWellView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let dark = GlintTheme.isDark(effectiveAppearance)
         let shape = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 7)
-        (dark ? NSColor(srgbRed: 0.095, green: 0.102, blue: 0.125, alpha: 1)
-              : NSColor(srgbRed: 0.968, green: 0.972, blue: 0.980, alpha: 1)).setFill()
+        (dark ? NSColor(srgbRed: 0.092, green: 0.100, blue: 0.122, alpha: 1)
+              : NSColor(srgbRed: 0.965, green: 0.969, blue: 0.978, alpha: 1)).setFill()
         shape.fill()
         GlintTheme.controlBorder.setStroke()
         shape.lineWidth = 1
@@ -459,9 +496,11 @@ private final class ShortcutBentoCard: NSView {
         self.iconName = symbol
         self.shortcutValue = shortcut
         super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = false
         resetButton.image = Glint.symbol("arrow.counterclockwise", "恢复默认", size: 11, weight: .medium)
         resetButton.isBordered = false
-        resetButton.contentTintColor = .tertiaryLabelColor
+        resetButton.contentTintColor = .secondaryLabelColor
         resetButton.target = self
         resetButton.action = #selector(triggerReset)
         resetButton.toolTip = "恢复默认快捷键"
@@ -483,7 +522,7 @@ private final class ShortcutBentoCard: NSView {
     private func rebuildKeycaps() {
         keycapsView?.removeFromSuperview()
         guard !isRecording else { keycapsView = nil; return }
-        let row = KeycapRow(shortcut: shortcutValue, height: 24, fontSize: 12)
+        let row = KeycapRow(shortcut: shortcutValue, height: 25, fontSize: 12)
         row.frame.origin = CGPoint(x: 14, y: 54)
         addSubview(row)
         keycapsView = row
@@ -527,16 +566,28 @@ private final class ShortcutBentoCard: NSView {
         } else {
             fill = hover ? (dark ? NSColor(srgbRed: 0.155, green: 0.168, blue: 0.20, alpha: 1) : NSColor.white)
                          : GlintTheme.cardFill
-            border = hover ? (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.13))
+            border = hover ? (dark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.14))
                            : GlintTheme.cardBorder
         }
-        fill.setFill()
-        shape.fill()
+        if !dark {
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowOffset = CGSize(width: 0, height: -1)
+            shadow.shadowBlurRadius = hover ? 8 : 4
+            shadow.shadowColor = NSColor.black.withAlphaComponent(hover ? 0.08 : 0.045)
+            shadow.set()
+            fill.setFill()
+            shape.fill()
+            NSGraphicsContext.restoreGraphicsState()
+        } else {
+            fill.setFill()
+            shape.fill()
+        }
         border.setStroke()
         shape.lineWidth = isRecording ? 1.5 : 1
         shape.stroke()
 
-        // Monochrome icon + Title
+        // Monochrome icon + crisp title
         if let img = symbol(iconName, titleText, size: 13, weight: .medium) {
             let r = CGRect(x: 14, y: 15, width: img.size.width, height: img.size.height)
             drawTinted(img, in: r, color: isRecording ? accent : .secondaryLabelColor)
@@ -545,10 +596,10 @@ private final class ShortcutBentoCard: NSView {
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
             .foregroundColor: NSColor.labelColor
         ]
-        (titleText as NSString).draw(at: CGPoint(x: 36, y: 14), withAttributes: titleAttrs)
+        (titleText as NSString).draw(at: CGPoint(x: 36, y: 13.5), withAttributes: titleAttrs)
 
         let sub = hintText ?? subtitleText
-        let subColor: NSColor = hintText != nil ? (isRecording ? accent : glintRed) : .tertiaryLabelColor
+        let subColor: NSColor = hintText != nil ? (isRecording ? accent : glintRed) : .secondaryLabelColor
         let subAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11),
             .foregroundColor: subColor
@@ -564,7 +615,7 @@ private final class ShortcutBentoCard: NSView {
         } else if hover {
             let editAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
-                .foregroundColor: NSColor.tertiaryLabelColor
+                .foregroundColor: NSColor.secondaryLabelColor
             ]
             let label = "点击修改" as NSString
             let size = label.size(withAttributes: editAttrs)
@@ -643,6 +694,7 @@ private final class PermissionInlineLink: NSButton {
 }
 
 private final class MiniTokenChip: NSButton {
+    var active = false { didSet { needsDisplay = true } }
     private var hover = false
     private var tracking: NSTrackingArea?
     override var isFlipped: Bool { true }
@@ -669,12 +721,22 @@ private final class MiniTokenChip: NSButton {
     override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
 
     override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let accent = dark ? frameBlue : glintBlue
         let shape = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 5)
-        (hover ? GlintTheme.controlHover : GlintTheme.controlFill).setFill()
-        shape.fill()
+        if active {
+            accent.withAlphaComponent(dark ? 0.20 : 0.11).setFill()
+            shape.fill()
+            accent.withAlphaComponent(dark ? 0.40 : 0.28).setStroke()
+            shape.lineWidth = 0.85
+            shape.stroke()
+        } else {
+            (hover ? GlintTheme.controlHover : GlintTheme.controlFill).setFill()
+            shape.fill()
+        }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium),
-            .foregroundColor: NSColor.secondaryLabelColor
+            .foregroundColor: active ? accent : NSColor.secondaryLabelColor
         ]
         let size = (title as NSString).size(withAttributes: attrs)
         (title as NSString).draw(at: CGPoint(x: (bounds.width - size.width) / 2,

@@ -320,20 +320,25 @@ final class KeycapRow: NSView {
         for token in tokens {
             let w = Self.width(for: token, font: font, minWidth: keyHeight)
             let rect = CGRect(x: x, y: 0, width: w, height: keyHeight)
-            // Subtle bottom keycap depth
-            let baseRect = rect.insetBy(dx: 0.5, dy: 0.5)
-            let shape = rounded(baseRect, 6)
-            (dark ? NSColor(srgbRed: 0.19, green: 0.21, blue: 0.25, alpha: 1) : NSColor.white).setFill()
+            // Subtle 3D bottom keycap lip
+            let lipRect = CGRect(x: x + 0.5, y: 1.5, width: w - 1, height: keyHeight - 1)
+            (dark ? NSColor.black.withAlphaComponent(0.45) : NSColor.black.withAlphaComponent(0.10)).setFill()
+            rounded(lipRect, 6).fill()
+
+            let topRect = CGRect(x: x + 0.5, y: 0.5, width: w - 1, height: keyHeight - 2)
+            let shape = rounded(topRect, 5.5)
+            (dark ? NSColor(srgbRed: 0.21, green: 0.23, blue: 0.28, alpha: 1)
+                  : NSColor(srgbRed: 0.965, green: 0.968, blue: 0.978, alpha: 1)).setFill()
             shape.fill()
 
-            (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.13)).setStroke()
-            shape.lineWidth = 1
+            (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.12)).setStroke()
+            shape.lineWidth = 0.85
             shape.stroke()
 
             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
             let size = (token as NSString).size(withAttributes: attrs)
             (token as NSString).draw(at: CGPoint(x: rect.minX + (w - size.width) / 2,
-                                                 y: (keyHeight - size.height) / 2 - 0.5),
+                                                 y: topRect.minY + (topRect.height - size.height) / 2),
                                      withAttributes: attrs)
             x += w + 4
         }
