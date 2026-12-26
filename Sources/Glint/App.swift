@@ -17,7 +17,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     private var session: CaptureSession?
     private var scrolling: ScrollingCapture?
     private var ocr: OCRWindow?
-    private var pinned: PinWindow?
+    private var pinned: [PinWindow] = []
     private var toast: ToastHUD?
     private var guide: Welcome?
     private var movies: [MovieReview] = []
@@ -73,6 +73,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             }
         }
         refreshMenu()
+        DesktopCapture.prewarm()
         let launchEvent = NSAppleEventManager.shared().currentAppleEvent
         let loginLaunch = launchEvent?.paramDescriptor(forKeyword: AEKeyword(keyAELaunchedAsLogInItem)) != nil
         if !loginLaunch {
@@ -83,6 +84,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         displayRevision += 1
+        DesktopCapture.invalidateCache()
         if session != nil { dismissOverlay() }
         scrolling?.cancelCapture()
         if #available(macOS 15, *) { (recording as? RegionRecorder)?.finish() }
@@ -147,7 +149,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 let (transform, displays) = DesktopCapture.layout()
                 guard !displays.isEmpty else { throw CaptureError.noDisplay }
                 let pointer = transform.point(NSEvent.mouseLocation)
-                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                let content = try await DesktopCapture.fastContent()
                 if action == .display {
                     let display = displays.first { $0.rect.contains(pointer) } ?? displays[0]
                     let screen = try await DesktopCapture.snapshots(content: content, displays: [display])
@@ -255,8 +257,6 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             if i == capture.toolbarScreen || intersects || (capture.gesture != nil && window.isVisible) {
                 view.refresh()
                 if !window.isVisible {
-                    view.display()
-                    window.display()
                     window.orderFrontRegardless()
                 }
             } else if window.isVisible {
@@ -399,14 +399,16 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     }
 
     private func pin(_ image: CGImage) {
-        pinned?.close()
         let window = PinWindow(image: image, onCopy: { [weak self] img in
             _ = try? self?.publish(img, save: false)
         }, onSave: { [weak self] img in
             _ = try? self?.publish(img, save: true)
         })
+        window.onDismiss = { [weak self, weak window] in
+            self?.pinned.removeAll { $0 === window }
+        }
         window.show()
-        pinned = window
+        pinned.append(window)
     }
 
     private func showGuide() {

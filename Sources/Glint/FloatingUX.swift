@@ -12,6 +12,8 @@ final class PinWindow: NSObject {
     private let onCopy: (CGImage) -> Void
     private let onSave: (CGImage) -> Void
 
+    var onDismiss: () -> Void = {}
+
     init(image: CGImage, onCopy: @escaping (CGImage) -> Void, onSave: @escaping (CGImage) -> Void) {
         self.image = image
         self.onCopy = onCopy
@@ -43,7 +45,10 @@ final class PinWindow: NSObject {
     }
 
     func show() { panel.orderFrontRegardless() }
-    func close() { panel.orderOut(nil) }
+    func close() {
+        panel.orderOut(nil)
+        onDismiss()
+    }
 
     private func applyZoom(_ delta: CGFloat) {
         let next = min(2.5, max(0.35, zoom + delta * 0.04))
@@ -129,9 +134,16 @@ private final class PinContentView: NSView {
     override func mouseEntered(with event: NSEvent) { controls.animator().alphaValue = 1 }
     override func mouseExited(with event: NSEvent) { controls.animator().alphaValue = 0 }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func mouseDown(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        if controls.alphaValue > 0.1 && controls.frame.contains(loc) {
+            super.mouseDown(with: event)
+            return
+        }
         if event.clickCount == 2 { onClose(); return }
-        super.mouseDown(with: event)
+        window?.performDrag(with: event)
     }
 
     override func scrollWheel(with event: NSEvent) {

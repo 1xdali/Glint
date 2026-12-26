@@ -25,6 +25,37 @@ enum CaptureError: LocalizedError {
 
 @MainActor
 enum DesktopCapture {
+    private static var cachedContent: SCShareableContent?
+    private static var cacheDate: Date = .distantPast
+
+    static func invalidateCache() {
+        cachedContent = nil
+        cacheDate = .distantPast
+    }
+
+    static func prewarm() {
+        guard CGPreflightScreenCaptureAccess() else { return }
+        Task {
+            if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+                cachedContent = content
+                cacheDate = Date()
+            }
+        }
+    }
+
+    /// Returns cached SCShareableContent immediately to avoid 150-400ms IPC stall on the shortcut hot path,
+    /// and refreshes asynchronously in the background. Invalidated automatically on screen config changes.
+    static func fastContent() async throws -> SCShareableContent {
+        if let cachedContent {
+            if Date().timeIntervalSince(cacheDate) > 5 { prewarm() }
+            return cachedContent
+        }
+        let fresh = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        cachedContent = fresh
+        cacheDate = Date()
+        return fresh
+    }
+
     static func layout() -> (DesktopTransform, [DisplayInfo]) {
         let screens = NSScreen.screens
         let transform = DesktopTransform(top: screens.first?.frame.maxY ?? 0)
@@ -100,6 +131,7 @@ enum DesktopCapture {
         let config = SCStreamConfiguration()
         config.width = max(1, Int((size.width * scale).rounded()))
         config.height = max(1, Int((size.height * scale).rounded()))
+        config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = false
         config.colorSpaceName = CGColorSpace.sRGB
         return config
