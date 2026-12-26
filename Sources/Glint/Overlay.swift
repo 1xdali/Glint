@@ -427,7 +427,7 @@ private final class OverlayCanvasView: NSView {
             if let local, let output, session.editing || (session.mode != .display && session.mode != .window) {
                 drawDimensions(output, local: local)
             }
-            if session.gesture == nil && (output == nil || session.hintOverride != nil) {
+            if session.gesture == nil && (output == nil || session.hintOverride != nil || (session.mode == .record && session.validSelection == nil)) {
                 drawHint()
             }
         }

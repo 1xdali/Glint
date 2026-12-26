@@ -425,15 +425,19 @@ final class ToolbarButton: NSButton {
 
 final class ToolShelf: NSView {
     static func size(for mode: CaptureMode) -> CGSize {
-        CGSize(width: mode == .ocr || mode == .scroll ? 302 : 334, height: 46)
+        let hasSave = mode != .ocr && mode != .scroll && mode != .record
+        let modesWidth = CGFloat(CaptureMode.allCases.count) * 34
+        let rightWidth: CGFloat = hasSave ? (11 + 33 + 33 + 72 + 8) : (11 + 33 + 72 + 8)
+        return CGSize(width: 8 + modesWidth + rightWidth, height: 46)
     }
     private weak var session: CaptureSession?
     private let material = NSVisualEffectView()
     private let shell = NSView()
     private var modeButtons: [ToolbarButton] = []
+    private var actionsOriginX: CGFloat = 0
     private let saveButton = ToolbarButton(icon: "square.and.arrow.down", label: "保存 PNG", hint: "保存 PNG  ⌘S")
     private let cancelButton = ToolbarButton(icon: "xmark", label: "取消", hint: "取消  Esc")
-    private let confirmButton = ToolbarButton(icon: "checkmark", label: "复制", hint: "复制并退出  ↩ / ⌘C", primary: true)
+    let confirmButton = ToolbarButton(icon: "checkmark", label: "复制", hint: "复制并退出  ↩ / ⌘C", primary: true)
 
     init(session: CaptureSession) {
         self.session = session
@@ -472,6 +476,7 @@ final class ToolShelf: NSView {
         let separator = HairlineView(frame: CGRect(x: x + 3, y: 13, width: 1, height: 20))
         shell.addSubview(separator)
         x += 11
+        actionsOriginX = x
         place(saveButton, x: x, action: #selector(save))
         x += 33
         place(cancelButton, x: x, action: #selector(cancel))
@@ -491,14 +496,19 @@ final class ToolShelf: NSView {
             button.chosen = mode == session.mode
             button.setAccessibilityValue(button.chosen ? "已选中" : "")
         }
-        let hasSave = session.mode != .ocr && session.mode != .scroll
+        let hasSave = session.mode != .ocr && session.mode != .scroll && session.mode != .record
         saveButton.isHidden = !hasSave
         saveButton.isEnabled = session.outputRect != nil
         saveButton.needsDisplay = true
-        cancelButton.frame.origin.x = hasSave ? 222 : 189
-        confirmButton.frame.origin.x = hasSave ? 255 : 222
+        cancelButton.frame.origin.x = hasSave ? actionsOriginX + 33 : actionsOriginX
+        confirmButton.frame.origin.x = cancelButton.frame.origin.x + 33
         confirmButton.isEnabled = session.outputRect != nil
-        confirmButton.title = session.mode == .ocr ? "识别" : session.mode == .scroll ? "开始" : "复制"
+        switch session.mode {
+        case .ocr: confirmButton.title = "识别"
+        case .scroll: confirmButton.title = "开始"
+        case .record: confirmButton.title = "录制"
+        default: confirmButton.title = "复制"
+        }
         confirmButton.toolTip = confirmButton.title + "  ↩"
         confirmButton.setAccessibilityLabel(confirmButton.title)
         confirmButton.needsDisplay = true
@@ -524,6 +534,12 @@ final class ToolShelf: NSView {
     @objc private func selectMode(_ sender: NSButton) { session?.activate(CaptureMode.allCases[sender.tag]) }
     @objc private func save() { session?.onCommit(true) }
     @objc private func cancel() { session?.onCancel() }
-    @objc private func confirm() { session?.onCommit(false) }
+    @objc private func confirm() {
+        if session?.mode == .record {
+            session?.onRecord(confirmButton)
+        } else {
+            session?.onCommit(false)
+        }
+    }
     required init?(coder: NSCoder) { fatalError() }
 }

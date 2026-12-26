@@ -1,7 +1,7 @@
 import AppKit
 
 enum CaptureMode: CaseIterable {
-    case region, window, display, scroll, ocr
+    case region, window, display, scroll, record, ocr
 
     var title: String {
         switch self {
@@ -9,6 +9,7 @@ enum CaptureMode: CaseIterable {
         case .window: return "窗口"
         case .display: return "全屏"
         case .scroll: return "滚动"
+        case .record: return "录屏"
         case .ocr: return "识别文字"
         }
     }
@@ -19,6 +20,7 @@ enum CaptureMode: CaseIterable {
         case .window: return "macwindow"
         case .display: return "display"
         case .scroll: return "arrow.up.and.down.text.horizontal"
+        case .record: return "record.circle"
         case .ocr: return "text.viewfinder"
         }
     }
@@ -29,6 +31,7 @@ enum CaptureMode: CaseIterable {
         case .window: return "选择窗口"
         case .display: return "选择显示器"
         case .scroll: return "框选滚动内容"
+        case .record: return "点击选中窗口或全屏，或拖动框选录屏区域"
         case .ocr: return "框选要识别的文字"
         }
     }
@@ -227,6 +230,7 @@ final class CaptureSession {
         switch mode {
         case .window: return windowTarget.map { $0.rect.intersection(bounds) }
         case .display: return screens[toolbarScreen].rect
+        case .record: return validSelection ?? windowTarget.map { $0.rect.intersection(bounds) } ?? screens[toolbarScreen].rect
         default: return validSelection
         }
     }
@@ -235,10 +239,15 @@ final class CaptureSession {
         hoverPoint = point
         if asset != nil { return }
         var changed = false
-        if mode == .window && !pinnedWindow {
+        if (mode == .window && !pinnedWindow) || (mode == .record && validSelection == nil && gesture == nil) {
             let next = windows.first { $0.rect.contains(point) }
             if next?.id != windowTarget?.id {
                 windowTarget = next
+                changed = true
+            }
+            if mode == .record, let index = screens.firstIndex(where: { $0.rect.contains(point) }),
+               index != toolbarScreen {
+                toolbarScreen = index
                 changed = true
             }
         } else if mode == .display, let index = screens.firstIndex(where: { $0.rect.contains(point) }),
@@ -424,7 +433,12 @@ final class CaptureSession {
             }
         default: break
         }
-        selection = validSelection
+        // In Record mode, a simple click (< 4pt drag) locks the auto-detected window or full screen!
+        if mode == .record, case .select = activeGesture, validSelection == nil {
+            selection = windowTarget.map { $0.rect.intersection(bounds) } ?? screens[toolbarScreen].rect
+        } else {
+            selection = validSelection
+        }
         gesture = nil
         onChange()
     }
@@ -440,6 +454,7 @@ final class CaptureSession {
         asset = nil
         shelfOrigin = nil
         self.mode = mode
+        selection = nil
         windowTarget = nil
         pinnedWindow = false
         hover(at: hoverPoint)

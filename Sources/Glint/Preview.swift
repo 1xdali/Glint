@@ -43,7 +43,7 @@ enum Preview {
             try save(overlay, appearance: appearance, to: directory.appendingPathComponent("selection-\(suffix).png"))
             session.tool = nil
             if appearance == .aqua {
-                for mode in [CaptureMode.window, .display, .scroll, .ocr] {
+                for mode in [CaptureMode.window, .display, .scroll, .record, .ocr] {
                     session.activate(mode)
                     overlay.refresh()
                     try save(overlay, appearance: appearance, to: directory.appendingPathComponent("\(mode).png"))

@@ -293,7 +293,17 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     private func commit(_ capture: CaptureSession, save: Bool, displays: [DisplayInfo], transform: DesktopTransform,
                         content: SCShareableContent) {
         guard !busy, let rect = capture.outputRect, !rect.isEmpty else { return }
-        if !capture.editing && save && (capture.mode == .ocr || capture.mode == .scroll) { return }
+        if !capture.editing && save && (capture.mode == .ocr || capture.mode == .scroll || capture.mode == .record) { return }
+        if !capture.editing && capture.mode == .record {
+            if #available(macOS 15, *),
+               let view = captureWindows[capture.toolbarScreen].contentView as? OverlayView {
+                configureRecording(view.shelf.confirmButton, capture: capture, displays: displays, transform: transform)
+            } else {
+                capture.hintOverride = "选区录屏需要 macOS 15"
+                capture.onChange()
+            }
+            return
+        }
         if !capture.editing && capture.mode == .scroll {
             startScroll(rect, capture: capture, displays: displays, transform: transform, content: content)
             return
@@ -438,9 +448,9 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         recordOptions.contentViewController = RecordSetup { [weak self, weak capture] options in
             guard let self, let capture, !self.busy else { return }
             self.recordOptions.close()
-            guard let rect = capture.validSelection, rect.width >= 80, rect.height >= 80,
+            guard let rect = capture.outputRect, rect.width >= 80, rect.height >= 80,
                   let display = displays.first(where: { $0.rect.contains(rect) }) else {
-                capture.hintOverride = "请在同一显示器框选至少 80 × 80 点"
+                capture.hintOverride = "请在同一显示器选择至少 80 × 80 点区域"
                 capture.onChange()
                 return
             }

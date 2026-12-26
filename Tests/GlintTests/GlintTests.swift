@@ -72,6 +72,15 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     session.activate(.display)
     session.hover(at: CGPoint(x: -60, y: 30))
     #expect(session.outputRect == second.rect)
+    // Record mode auto-detects hovered window, falls back to full display, locks on click, and supports drag
+    session.activate(.record)
+    session.hover(at: CGPoint(x: 60, y: 60))
+    #expect(session.outputRect == front.rect)
+    session.hover(at: CGPoint(x: -60, y: 30))
+    #expect(session.outputRect == second.rect)
+    session.begin(at: CGPoint(x: 60, y: 60), clicks: 1)
+    session.end(at: CGPoint(x: 60, y: 60))
+    #expect(session.validSelection == front.rect)
     session.activate(.ocr)
     #expect(session.outputRect == nil)
 }
@@ -96,6 +105,8 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(upStitcher.append(bitmap(width: 160, height: 144, offset: 20)) == .added(40))
     let upResult = try #require(upStitcher.image())
     #expect(upResult.height == 184)
+    let thumb = try #require(upStitcher.image(maxHeight: 92))
+    #expect(thumb.height == 92)
 }
 
 @Test func filenameTokensAndExistingFilesArePreserved() throws {

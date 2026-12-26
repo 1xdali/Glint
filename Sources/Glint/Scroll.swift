@@ -8,12 +8,17 @@ struct RowSignature {
     let channels: Int
 
     init?(_ image: CGImage) {
-        let columns = min(32, image.width)
-        guard let context = makeBitmap(width: columns, height: image.height), let data = context.data else { return nil }
+        // Sample the middle 86% horizontally to avoid macOS overlay scrollbars on the right edge
+        let leftInset = image.width / 25
+        let rightInset = image.width / 10
+        let cropWidth = max(1, image.width - leftInset - rightInset)
+        let source = image.cropping(to: CGRect(x: leftInset, y: 0, width: cropWidth, height: image.height)) ?? image
+        let columns = min(32, source.width)
+        guard let context = makeBitmap(width: columns, height: source.height), let data = context.data else { return nil }
         context.interpolationQuality = .medium
-        context.draw(image, in: CGRect(x: 0, y: 0, width: columns, height: image.height))
+        context.draw(source, in: CGRect(x: 0, y: 0, width: columns, height: source.height))
         let bytes = data.assumingMemoryBound(to: UInt8.self)
-        height = image.height
+        height = source.height
         channels = columns * 3
         var values = [UInt8]()
         values.reserveCapacity(height * channels)
@@ -149,17 +154,30 @@ final class ScrollStitcher {
     func image(maxHeight: Int? = nil) -> CGImage? {
         guard let last else { return nil }
         let height = addedHeight + last.height
-        let ratio = min(1, CGFloat(maxHeight ?? height) / CGFloat(height))
-        if topStrips.isEmpty && bottomStrips.isEmpty, ratio == 1 { return last }
-        guard let context = makeBitmap(width: max(1, Int(CGFloat(last.width) * ratio)),
-                                       height: Int(CGFloat(height) * ratio)) else { return nil }
-        context.scaleBy(x: ratio, y: ratio)
-        var y = height
-        for strip in topStrips + [last] + bottomStrips {
-            y -= strip.height
-            context.draw(strip, in: CGRect(x: 0, y: y, width: strip.width, height: strip.height))
+        let full: CGImage
+        if topStrips.isEmpty && bottomStrips.isEmpty {
+            full = last
+        } else {
+            // Composite all strips at exact 1:1 integer pixel coordinates first so
+            // downscaling for preview NEVER introduces sub-pixel alpha seam lines.
+            guard let context = makeBitmap(width: last.width, height: height) else { return nil }
+            context.setBlendMode(.copy)
+            var y = height
+            for strip in topStrips + [last] + bottomStrips {
+                y -= strip.height
+                context.draw(strip, in: CGRect(x: 0, y: y, width: strip.width, height: strip.height))
+            }
+            guard let stitched = context.makeImage() else { return nil }
+            full = stitched
         }
-        return context.makeImage()
+        guard let maxHeight, height > maxHeight else { return full }
+        let ratio = CGFloat(maxHeight) / CGFloat(height)
+        let scaledW = max(1, Int((CGFloat(full.width) * ratio).rounded()))
+        let scaledH = max(1, Int((CGFloat(height) * ratio).rounded()))
+        guard let thumbCtx = makeBitmap(width: scaledW, height: scaledH) else { return full }
+        thumbCtx.interpolationQuality = .high
+        thumbCtx.draw(full, in: CGRect(x: 0, y: 0, width: scaledW, height: scaledH))
+        return thumbCtx.makeImage() ?? full
     }
 }
 
