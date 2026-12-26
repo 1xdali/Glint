@@ -259,11 +259,13 @@ final class CaptureSession {
     }
 
     func transferPointer(_ point: CGPoint) {
-        guard !editing, gesture == nil, let index = screens.firstIndex(where: { $0.rect.contains(point) }),
-              index != toolbarScreen else { return }
-        toolbarScreen = index
+        guard !editing, gesture == nil else { return }
+        if mode == .record && validSelection != nil { return }
+        let index = screens.firstIndex { $0.rect.contains(point) }
+        let screenChanged = index != nil && index != toolbarScreen
+        if let index, screenChanged { toolbarScreen = index }
         hover(at: point)
-        onChange()
+        if screenChanged { onChange() }
     }
 
     func begin(at point: CGPoint, clicks: Int) {

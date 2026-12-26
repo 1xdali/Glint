@@ -89,7 +89,7 @@ enum Preview {
         try menuBarIconPreview(to: directory.appendingPathComponent("menubar-icon.png"))
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let suffix = appearance == .aqua ? "light" : "dark"
-            let bar = RecordingBar(size: CGSize(width: 282, height: 42))
+            let bar = RecordingBar(size: CGSize(width: 306, height: 42))
             bar.timer.stringValue = "00:12"
             try save(bar, appearance: appearance, to: directory.appendingPathComponent("record-live-\(suffix).png"),
                      background: false)

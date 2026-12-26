@@ -14,6 +14,9 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     private var conflicts: Set<ShortcutAction> = []
     private var captureWindows: [CaptureWindow] = []
     private var pointerMonitor: Any?
+    private var localPointerMonitor: Any?
+    private var pointerTimer: Timer?
+    private var lastTrackedPoint: CGPoint = .zero
     private var session: CaptureSession?
     private var scrolling: ScrollingCapture?
     private var ocr: OCRWindow?
@@ -250,6 +253,23 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 capture.transferPointer(p)
             }
         }
+        localPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) {
+            [weak capture] event in
+            if let capture { capture.transferPointer(transform.point(NSEvent.mouseLocation)) }
+            return event
+        }
+        // Lightweight cross-screen cursor tracker so moving to an inactive display immediately
+        // transfers the overlay, window highlight, and toolbar without needing a click!
+        lastTrackedPoint = transform.point(NSEvent.mouseLocation)
+        pointerTimer = Timer.scheduledTimer(withTimeInterval: 0.032, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let active = self.session, active.gesture == nil else { return }
+                let p = transform.point(NSEvent.mouseLocation)
+                guard p != self.lastTrackedPoint else { return }
+                self.lastTrackedPoint = p
+                active.transferPointer(p)
+            }
+        }
         NSCursor.crosshair.set()
     }
 
@@ -274,6 +294,9 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     private func dismissOverlay(restore: Bool = true) {
         recordOptions.close()
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
+        if let localPointerMonitor { NSEvent.removeMonitor(localPointerMonitor); self.localPointerMonitor = nil }
+        pointerTimer?.invalidate()
+        pointerTimer = nil
         captureWindows.forEach { $0.orderOut(nil) }
         captureWindows.removeAll()
         session = nil
@@ -467,6 +490,13 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             defer { busy = false }
             var camera: CameraTile?
             var controls: NSPanel?
+            var frameOverlay: RecordFrameOverlay?
+            var cancelMonitor: Any?
+            var localCancelMonitor: Any?
+            defer {
+                if let cancelMonitor { NSEvent.removeMonitor(cancelMonitor) }
+                if let localCancelMonitor { NSEvent.removeMonitor(localCancelMonitor) }
+            }
             do {
                 if options.microphone, !(await AVCaptureDevice.requestAccess(for: .audio)) {
                     throw NSError(domain: "Glint", code: 1, userInfo: [NSLocalizedDescriptionKey: "麦克风权限未授权。"])
@@ -476,12 +506,41 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 }
                 guard session != nil else { return }
                 dismissOverlay(restore: false)
+
+                // 1. Show click-through recording border + 3-2-1 countdown (Esc cancels cleanly)
+                let border = RecordFrameOverlay(frame: transform.rect(rect))
+                border.show()
+                frameOverlay = border
+                var cancelled = false
+                cancelMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+                    if event.keyCode == 53 { cancelled = true }
+                }
+                localCancelMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    if event.keyCode == 53 { cancelled = true; return nil }
+                    return event
+                }
+                if NSApp.isActive, let previous, previous != NSRunningApplication.current { previous.activate(options: []) }
+                for count in [3, 2, 1] {
+                    border.view.countdown = count
+                    for _ in 0..<13 {
+                        if cancelled { break }
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                    if cancelled { break }
+                }
+                border.view.countdown = nil
+                if cancelled {
+                    border.close()
+                    restoreSettings()
+                    return
+                }
+
                 if options.camera {
                     let width = min(156, rect.width / 3), height = min(110, rect.height / 3)
                     let frame = CGRect(x: rect.maxX - width - 9, y: rect.maxY - height - 9, width: width, height: height)
                     camera = try CameraTile(frame: transform.rect(frame))
                 }
-                let placement = toolbarFrame(selection: rect, visible: display.visible, size: CGSize(width: 282, height: 42))
+                let placement = toolbarFrame(selection: rect, visible: display.visible, size: CGSize(width: 306, height: 42))
                 let panel = RegionRecorder.panel(at: transform.rect(placement))
                 panel.orderFrontRegardless()
                 controls = panel
@@ -508,12 +567,16 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 config.capturesAudio = options.sound
                 config.excludesCurrentProcessAudio = true
                 config.captureMicrophone = options.microphone
-                let recorder = try RegionRecorder(filter: filter, config: config, controls: panel) {
-                    [weak self, camera] files, folder, error in
+                let recorder = try RegionRecorder(filter: filter, config: config, controls: panel, frameOverlay: border) {
+                    [weak self, camera] files, folder, error, discarded in
                     camera?.close()
                     guard let self else { return }
                     self.recording = nil
                     self.restoreSettings()
+                    if discarded {
+                        self.showToast("已放弃录制")
+                        return
+                    }
                     Task {
                         do {
                             let asset = try await MovieExport.joined(files)
@@ -534,9 +597,9 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 }
                 recording = recorder
                 recorder.start()
-                if NSApp.isActive, let previous, previous != NSRunningApplication.current { previous.activate(options: []) }
             } catch {
                 controls?.orderOut(nil)
+                frameOverlay?.close()
                 camera?.close()
                 alert(title: "无法开始录制", description: error.localizedDescription)
                 if let session { refreshOverlays(session) }

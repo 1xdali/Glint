@@ -87,13 +87,15 @@ enum DesktopCapture {
         }
     }
 
-    static func windowTargets(in content: SCShareableContent) -> [WindowTarget] {
-        let windows = Set(content.windows.filter { $0.windowLayer == 0 &&
-            $0.owningApplication?.processID != ProcessInfo.processInfo.processIdentifier }.map(\.windowID))
+    static func windowTargets(in content: SCShareableContent? = nil) -> [WindowTarget] {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
         let ordered = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         return ordered.compactMap { entry in
-            guard let id = (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value, windows.contains(id),
+            guard let id = (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let layer = (entry[kCGWindowLayer as String] as? NSNumber)?.intValue, layer == 0,
+                  let pid = (entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != ownPID,
+                  let alpha = (entry[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha > 0.01,
                   let bounds = entry[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
                   rect.width >= 30, rect.height >= 30 else { return nil }
@@ -102,9 +104,16 @@ enum DesktopCapture {
     }
 
     static func window(_ id: CGWindowID, in content: SCShareableContent) async throws -> CGImage {
-        guard let window = content.windows.first(where: { $0.windowID == id }) else {
-            throw CaptureError.unavailableWindow
+        let target: SCWindow?
+        if let cached = content.windows.first(where: { $0.windowID == id }) {
+            target = cached
+        } else {
+            let fresh = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            cachedContent = fresh
+            cacheDate = Date()
+            target = fresh.windows.first(where: { $0.windowID == id })
         }
+        guard let window = target else { throw CaptureError.unavailableWindow }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = CGFloat(filter.pointPixelScale)
         let config = configuration(for: filter.contentRect.size, scale: max(1, scale))

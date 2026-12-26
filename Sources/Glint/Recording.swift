@@ -17,6 +17,26 @@ struct MovieOptions {
     var microphone = false
     var camera = false
     var cursor = true
+
+    static func load() -> MovieOptions {
+        let d = UserDefaults.standard
+        return MovieOptions(
+            format: MovieFormat(rawValue: d.integer(forKey: "rec-format")) ?? .mp4,
+            sound: d.bool(forKey: "rec-sound"),
+            microphone: d.bool(forKey: "rec-mic"),
+            camera: d.bool(forKey: "rec-camera"),
+            cursor: d.object(forKey: "rec-cursor") == nil ? true : d.bool(forKey: "rec-cursor")
+        )
+    }
+
+    func save() {
+        let d = UserDefaults.standard
+        d.set(format.rawValue, forKey: "rec-format")
+        d.set(sound, forKey: "rec-sound")
+        d.set(microphone, forKey: "rec-mic")
+        d.set(camera, forKey: "rec-camera")
+        d.set(cursor, forKey: "rec-cursor")
+    }
 }
 
 private final class OptionTile: NSButton {
@@ -118,11 +138,18 @@ final class RecordSetup: NSViewController {
         title.frame = CGRect(x: 16, y: 16, width: 112, height: 22)
         view.addSubview(title)
 
+        let saved = MovieOptions.load()
         format.frame = CGRect(x: 174, y: 14, width: 108, height: 24)
-        format.selectedSegment = 0
+        format.selectedSegment = saved.format.rawValue
         format.target = self
         format.action = #selector(changeFormat)
         view.addSubview(format)
+
+        sound.state = saved.sound ? .on : .off
+        mic.state = saved.microphone ? .on : .off
+        camera.state = saved.camera ? .on : .off
+        cursor.state = saved.cursor ? .on : .off
+        changeFormat()
 
         let tiles = [sound, mic, camera, cursor]
         for (index, tile) in tiles.enumerated() {
@@ -154,9 +181,11 @@ final class RecordSetup: NSViewController {
 
     @objc private func start() {
         let kind: MovieFormat = format.selectedSegment == 0 ? .mp4 : .gif
-        onStart(MovieOptions(format: kind, sound: kind == .mp4 && sound.state == .on,
-                             microphone: kind == .mp4 && mic.state == .on, camera: camera.state == .on,
-                             cursor: cursor.state == .on))
+        let options = MovieOptions(format: kind, sound: kind == .mp4 && sound.state == .on,
+                                   microphone: kind == .mp4 && mic.state == .on, camera: camera.state == .on,
+                                   cursor: cursor.state == .on)
+        options.save()
+        onStart(options)
     }
 }
 
@@ -241,9 +270,86 @@ private final class RecordIndicatorDot: NSView {
     }
 }
 
+/// Click-through recording boundary indicator + sleek 3-2-1 countdown badge (excluded from SCContentFilter).
+final class RecordFrameView: NSView {
+    var paused = false { didSet { needsDisplay = true } }
+    var countdown: Int? { didSet { needsDisplay = true } }
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let borderRect = bounds.insetBy(dx: 1.5, dy: 1.5)
+        let color = paused ? NSColor.systemOrange : glintRed
+        let path = NSBezierPath(roundedRect: borderRect, xRadius: 3, yRadius: 3)
+        color.withAlphaComponent(0.92).setStroke()
+        path.lineWidth = 2.0
+        if paused {
+            let dashes: [CGFloat] = [6, 4]
+            path.setLineDash(dashes, count: 2, phase: 0)
+        }
+        path.stroke()
+
+        if let countdown {
+            let side: CGFloat = 76
+            let badgeRect = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+            NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.86).setFill()
+            NSBezierPath(ovalIn: badgeRect).fill()
+            NSColor.white.withAlphaComponent(0.16).setStroke()
+            let ring = NSBezierPath(ovalIn: badgeRect.insetBy(dx: 1, dy: 1))
+            ring.lineWidth = 1.2
+            ring.stroke()
+
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 34, weight: .bold),
+                .foregroundColor: NSColor.white
+            ]
+            let num = "\(countdown)" as NSString
+            let size = num.size(withAttributes: attrs)
+            num.draw(at: CGPoint(x: badgeRect.midX - size.width / 2, y: badgeRect.midY - size.height / 2),
+                     withAttributes: attrs)
+
+            let hint = "Esc 取消" as NSString
+            let hintAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.92)
+            ]
+            let hs = hint.size(withAttributes: hintAttrs)
+            let pill = CGRect(x: bounds.midX - (hs.width + 18) / 2, y: badgeRect.maxY + 10,
+                              width: hs.width + 18, height: 22)
+            NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.82).setFill()
+            rounded(pill, 11).fill()
+            hint.draw(at: CGPoint(x: pill.midX - hs.width / 2, y: pill.midY - hs.height / 2), withAttributes: hintAttrs)
+        }
+    }
+}
+
+@MainActor
+final class RecordFrameOverlay {
+    let panel: NSPanel
+    let view: RecordFrameView
+
+    init(frame: CGRect) {
+        let outer = frame.insetBy(dx: -3, dy: -3)
+        panel = NSPanel(contentRect: outer, styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = true
+        panel.hasShadow = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        view = RecordFrameView(frame: CGRect(origin: .zero, size: outer.size))
+        panel.contentView = view
+    }
+
+    func show() { panel.orderFrontRegardless() }
+    func close() { panel.orderOut(nil) }
+}
+
 final class RecordingBar: NSView {
     let timer = NSTextField(labelWithString: "00:00")
     let pause = ActionPillButton(title: "暂停", symbol: "pause.fill", style: .secondary)
+    let discard = ToolbarButton(icon: "trash", label: "放弃", hint: "放弃录制")
     let stop = ActionPillButton(title: "停止", symbol: "stop.fill", style: .destructive)
     private let indicator = RecordIndicatorDot()
     private let material = NSVisualEffectView()
@@ -280,12 +386,16 @@ final class RecordingBar: NSView {
 
         pause.cornerRadius = 14
         pause.fontSize = 12
-        pause.frame = CGRect(x: 112, y: (size.height - 28) / 2, width: 74, height: 28)
+        pause.frame = CGRect(x: 112, y: (size.height - 28) / 2, width: 70, height: 28)
         addSubview(pause)
+
+        discard.accent = .secondaryLabelColor
+        discard.frame = CGRect(x: 186, y: (size.height - 28) / 2, width: 28, height: 28)
+        addSubview(discard)
 
         stop.cornerRadius = 14
         stop.fontSize = 12
-        stop.frame = CGRect(x: size.width - 88, y: (size.height - 28) / 2, width: 80, height: 28)
+        stop.frame = CGRect(x: size.width - 84, y: (size.height - 28) / 2, width: 76, height: 28)
         addSubview(stop)
         updateSurface()
     }
@@ -319,8 +429,10 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
     private let stream: SCStream
     private let controls: NSPanel
     private let bar: RecordingBar
+    private let frameOverlay: RecordFrameOverlay?
     private var timerLabel: NSTextField { bar.timer }
     private var pause: ActionPillButton { bar.pause }
+    private var discard: ToolbarButton { bar.discard }
     private var stop: ActionPillButton { bar.stop }
     private let folder: URL
     private var timer: Timer?
@@ -328,15 +440,16 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
     private var files: [URL] = []
     private var elapsed: Double = 0
     private var ending = false
+    private var discarded = false
     private var active = false
     private var lastError: Error?
     private var finished = false
-    private let completion: ([URL], URL, Error?) -> Void
+    private let completion: ([URL], URL, Error?, Bool) -> Void
 
     static func panel(at anchor: CGRect) -> NSPanel {
         let panel = NSPanel(contentRect: anchor, styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
-        panel.level = .floating
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
         panel.hasShadow = true
@@ -351,7 +464,8 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
     }
 
     init(filter: SCContentFilter, config: SCStreamConfiguration, controls: NSPanel,
-         completion: @escaping ([URL], URL, Error?) -> Void) throws {
+         frameOverlay: RecordFrameOverlay? = nil,
+         completion: @escaping ([URL], URL, Error?, Bool) -> Void) throws {
         guard let bar = controls.contentView as? RecordingBar else { throw CaptureError.output }
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("Glint-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
@@ -361,12 +475,15 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
         stream = SCStream(filter: filter, configuration: config, delegate: proxy)
         self.controls = controls
         self.bar = bar
+        self.frameOverlay = frameOverlay
         super.init()
         proxy.recorder = self
         streamDelegate = proxy
         pause.target = self
         pause.action = #selector(toggle)
         pause.isEnabled = false
+        discard.target = self
+        discard.action = #selector(discardRecording)
         stop.target = self
         stop.action = #selector(finish)
         stop.isEnabled = true
@@ -412,17 +529,25 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
             catch { lastError = error; finish() }
         } else {
             bar.setPaused(false)
+            frameOverlay?.view.paused = false
             do { try addSegment() }
             catch { lastError = error; finish() }
         }
+    }
+
+    @objc private func discardRecording() {
+        guard !ending else { return }
+        discarded = true
+        finish()
     }
 
     @objc func finish() {
         guard !ending else { return }
         ending = true
         pause.isEnabled = false
+        discard.isEnabled = false
         stop.isEnabled = false
-        stop.title = "完成中"
+        stop.title = discarded ? "已取消" : "完成中"
         stop.needsDisplay = true
         if let (output, _) = segment, active {
             do { try stream.removeRecordingOutput(output); return }
@@ -443,10 +568,16 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
         try? await stream.stopCapture()
         timer?.invalidate()
         controls.orderOut(nil)
+        frameOverlay?.close()
         if let (output, url) = segment, output.recordedDuration.seconds > 0,
            FileManager.default.fileExists(atPath: url.path) { files.append(url) }
         segment = nil
-        completion(files, folder, lastError)
+        if discarded {
+            try? FileManager.default.removeItem(at: folder)
+            completion([], folder, nil, true)
+        } else {
+            completion(files, folder, lastError, false)
+        }
     }
 
     private func segmentEnded(_ output: SCRecordingOutput, error: Error?) {
@@ -460,7 +591,7 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
         }
         if let error { lastError = error; ending = true }
         if ending { Task { await finishStream() } }
-        else { bar.setPaused(true); pause.isEnabled = true; updateTime() }
+        else { bar.setPaused(true); frameOverlay?.view.paused = true; pause.isEnabled = true; updateTime() }
     }
 
     nonisolated func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
