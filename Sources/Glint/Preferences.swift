@@ -1,0 +1,168 @@
+import AppKit
+import Carbon
+
+enum ShortcutAction: UInt32, CaseIterable {
+    case display = 1
+    case capture
+
+    var title: String { self == .display ? "全屏快捷键" : "统一入口快捷键" }
+    var defaultKey: Shortcut {
+        Shortcut(code: UInt32(kVK_ANSI_A), modifiers: UInt32(cmdKey | shiftKey | (self == .display ? optionKey : 0)),
+                 label: "A")
+    }
+}
+
+struct Shortcut: Codable, Equatable {
+    let code: UInt32
+    let modifiers: UInt32
+    let label: String
+
+    init(code: UInt32, modifiers: UInt32, label: String) {
+        self.code = code
+        self.modifiers = modifiers
+        self.label = label
+    }
+
+    init?(event: NSEvent) {
+        let flags = event.modifierFlags
+        guard flags.contains(.command) || flags.contains(.control) || flags.contains(.option) else { return nil }
+        var modifiers: UInt32 = 0
+        if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
+        if flags.contains(.option) { modifiers |= UInt32(optionKey) }
+        if flags.contains(.control) { modifiers |= UInt32(controlKey) }
+        if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+        let special: [UInt16: String] = [
+            36: "↩", 48: "⇥", 49: "空格", 51: "⌫", 76: "⌤",
+            123: "←", 124: "→", 125: "↓", 126: "↑",
+            122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
+            98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12"
+        ]
+        let characters = event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers ?? ""
+        let label = special[event.keyCode] ?? characters.uppercased()
+        guard !label.isEmpty, label.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) &&
+            $0.properties.generalCategory != .privateUse }) else { return nil }
+        self.init(code: UInt32(event.keyCode), modifiers: modifiers, label: label)
+    }
+
+    var display: String {
+        let bits = [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
+        return bits.filter { modifiers & UInt32($0.0) != 0 }.map(\.1).joined() + label
+    }
+
+    func matches(_ other: Shortcut) -> Bool { code == other.code && modifiers == other.modifiers }
+}
+
+final class ShortcutRegistry {
+    private var handler: EventHandlerRef?
+    private var registered: [ShortcutAction: (Shortcut, EventHotKeyRef)] = [:]
+    var onAction: (ShortcutAction) -> Void = { _ in }
+
+    init() {
+        var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: OSType(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, ref in
+            guard let ref else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            let result = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                           EventParamType(typeEventHotKeyID), nil,
+                                           MemoryLayout<EventHotKeyID>.size, nil, &id)
+            guard result == noErr, id.signature == 0x474C4E54,
+                  let action = ShortcutAction(rawValue: id.id) else { return OSStatus(eventNotHandledErr) }
+            Unmanaged<ShortcutRegistry>.fromOpaque(ref).takeUnretainedValue().onAction(action)
+            return noErr
+        }, 1, &kind, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+
+    deinit {
+        for (_, value) in registered { UnregisterEventHotKey(value.1) }
+        if let handler { RemoveEventHandler(handler) }
+    }
+
+    func register(_ shortcut: Shortcut, for action: ShortcutAction) -> Bool {
+        if registered[action]?.0.matches(shortcut) == true { return true }
+        guard handler != nil, !registered.values.contains(where: { $0.0.matches(shortcut) }) else { return false }
+        let old = registered.removeValue(forKey: action)
+        if let old { UnregisterEventHotKey(old.1) }
+        if let reference = install(shortcut, for: action) {
+            registered[action] = (shortcut, reference)
+            return true
+        }
+        if let old, let reference = install(old.0, for: action) { registered[action] = (old.0, reference) }
+        return false
+    }
+
+    private func install(_ shortcut: Shortcut, for action: ShortcutAction) -> EventHotKeyRef? {
+        var reference: EventHotKeyRef?
+        let id = EventHotKeyID(signature: 0x474C4E54, id: action.rawValue)
+        let status = RegisterEventHotKey(shortcut.code, shortcut.modifiers, id, GetApplicationEventTarget(),
+                                         OptionBits(kEventHotKeyExclusive), &reference)
+        return status == noErr ? reference : nil
+    }
+}
+
+final class Preferences {
+    static let defaultRule = "Glint {date} {time}"
+    private let defaults: UserDefaults
+
+    init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    func shortcut(_ action: ShortcutAction) -> Shortcut {
+        let key = "shortcut-\(action.rawValue)"
+        guard let data = defaults.data(forKey: key), let shortcut = try? JSONDecoder().decode(Shortcut.self, from: data)
+        else { return action.defaultKey }
+        return shortcut
+    }
+
+    func setShortcut(_ value: Shortcut, for action: ShortcutAction) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: "shortcut-\(action.rawValue)")
+    }
+
+    var directory: URL? {
+        get { defaults.string(forKey: "save-directory").map { URL(fileURLWithPath: $0, isDirectory: true) } }
+        set { defaults.set(newValue?.path, forKey: "save-directory") }
+    }
+
+    var rule: String {
+        get { defaults.string(forKey: "filename-rule") ?? Self.defaultRule }
+        set {
+            let value = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            defaults.set(value.isEmpty ? Self.defaultRule : value, forKey: "filename-rule")
+        }
+    }
+}
+
+enum PNGFiles {
+    static func stem(rule: String, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        let date = formatter.string(from: now)
+        formatter.dateFormat = "HHmmss"
+        let time = formatter.string(from: now)
+        let name = rule.replacingOccurrences(of: "{date}", with: date).replacingOccurrences(of: "{time}", with: time)
+        let invalid = CharacterSet(charactersIn: "/:\\").union(.controlCharacters)
+        let clean = name.components(separatedBy: invalid).joined(separator: "-")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
+        if clean.isEmpty { return "Glint \(date) \(time)" }
+        let stem = clean.lowercased().hasSuffix(".png") ? String(clean.dropLast(4)) : clean
+        return String(stem.prefix(48))
+    }
+
+    static func save(_ data: Data, in directory: URL, stem: String) throws -> URL {
+        let temp = directory.appendingPathComponent(".glint-\(UUID().uuidString).tmp")
+        try data.write(to: temp, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        for index in 1...10_000 {
+            let name = index == 1 ? "\(stem).png" : "\(stem) (\(index)).png"
+            let destination = directory.appendingPathComponent(name)
+            do {
+                try FileManager.default.linkItem(at: temp, to: destination)
+                return destination
+            } catch {
+                let error = error as NSError
+                guard error.domain == NSCocoaErrorDomain, error.code == NSFileWriteFileExistsError else { throw error }
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+}
