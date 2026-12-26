@@ -7,11 +7,9 @@ final class ShelfGrip: NSView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     override func draw(_ dirtyRect: NSRect) {
         NSColor.tertiaryLabelColor.setFill()
-        for dx in [-2.5, 2.5] {
-            for dy in [-5.0, 0.0, 5.0] {
-                NSBezierPath(ovalIn: CGRect(x: bounds.midX + dx - 1.1, y: bounds.midY + dy - 1.1,
-                                            width: 2.2, height: 2.2)).fill()
-            }
+        for dy in [-5.0, 0.0, 5.0] {
+            NSBezierPath(ovalIn: CGRect(x: bounds.midX - 1.25, y: bounds.midY + dy - 1.25,
+                                        width: 2.5, height: 2.5)).fill()
         }
     }
     override func mouseDown(with event: NSEvent) {
@@ -29,7 +27,6 @@ private func crispTextToolImage() -> NSImage {
     let image = NSImage(size: CGSize(width: 16, height: 16), flipped: false) { _ in
         NSColor.black.setStroke()
         let path = NSBezierPath()
-        // Crisp geometric serif-inspired T matching Feishu's text tool icon
         path.move(to: CGPoint(x: 3.2, y: 11.2))
         path.line(to: CGPoint(x: 3.2, y: 13.0))
         path.line(to: CGPoint(x: 12.8, y: 13.0))
@@ -48,9 +45,10 @@ private func crispTextToolImage() -> NSImage {
     return image
 }
 
+/// Plush CleanShot X / macOS Sequoia frosted-glass floating annotation dock matching ToolShelf's premium feel.
 final class MarkupShelf: NSView {
-    static let naturalWidth: CGFloat = 688
-    static let height: CGFloat = 44
+    static let naturalWidth: CGFloat = 716
+    static let height: CGFloat = 48
     private let session: CaptureSession
     private let shell = NSView()
     private let material = NSVisualEffectView()
@@ -67,15 +65,16 @@ final class MarkupShelf: NSView {
         super.init(frame: CGRect(x: 0, y: 0, width: Self.naturalWidth, height: Self.height))
         wantsLayer = true
         layer?.masksToBounds = false
+        shadow = NSShadow()
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.28
-        layer?.shadowRadius = 14
-        layer?.shadowOffset = CGSize(width: 0, height: -4)
+        layer?.shadowOpacity = 0.34
+        layer?.shadowRadius = 18
+        layer?.shadowOffset = CGSize(width: 0, height: -6)
 
         shell.frame = bounds
         shell.autoresizingMask = [.width, .height]
         shell.wantsLayer = true
-        shell.layer?.cornerRadius = 10
+        shell.layer?.cornerRadius = 15
         shell.layer?.masksToBounds = true
         shell.layer?.borderWidth = 1
         addSubview(shell)
@@ -91,35 +90,36 @@ final class MarkupShelf: NSView {
         grip.reset = { [weak session] in session?.shelfOrigin = nil; session?.onChange() }
         grip.toolTip = "拖动工具栏，双击复位"
 
-        var x: CGFloat = 28
+        var x: CGFloat = 24
         for (i, tool) in MarkTool.allCases.enumerated() {
             if i == 7 { divide(at: x + 4); x += 12 }
-            let button = add(tool.icon, tool.title, "\(tool.title)  \(tool.rawValue.uppercased())", at: x,
+            let button = add(tool.icon, tool.title, "\(tool.title) (\(tool.rawValue.uppercased()))", at: x,
                              action: #selector(pick(_:)))
             if tool == .text { button.image = crispTextToolImage() }
             button.tag = i
             tools.append(button)
-            x += 34
+            x += 33
         }
         divide(at: x + 4)
         x += 12
-        _ = add("pin", "钉图", "钉在桌面  I", at: x, action: #selector(pin))
-        _ = add("text.viewfinder", "识别文字", "识别并复制文字  X", at: x + 34, action: #selector(ocr))
-        recordButton = add("record.circle", "选区录屏", "选区录屏", at: x + 68, action: #selector(record))
-        x += 104
+        _ = add("pin", "钉图", "钉在桌面 (I)", at: x, action: #selector(pin))
+        _ = add("text.viewfinder", "识别文字", "识别并复制文字 (X)", at: x + 33, action: #selector(ocr))
+        recordButton = add("record.circle", "选区录屏", "选区录屏", at: x + 66, action: #selector(record))
+        x += 101
         divide(at: x + 4)
         x += 12
-        undoButton = add("arrow.uturn.backward", "撤销", "撤销标注  ⌘Z", at: x, action: #selector(undo))
-        redoButton = add("arrow.uturn.forward", "重做", "重做标注  ⇧⌘Z", at: x + 32, action: #selector(redo))
-        _ = add("arrow.down.to.line", "保存", "保存 PNG  ⌘S", at: x + 66, action: #selector(save))
-        let cancel = add("xmark", "取消", "取消  Esc", at: x + 100, action: #selector(cancel))
-        cancel.accent = NSColor(srgbRed: 0.94, green: 0.30, blue: 0.30, alpha: 1)
-        let done = add("checkmark", "复制完成", "复制并退出  ↩ / ⌘C", at: x + 134, action: #selector(copyImage))
-        done.accent = NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 0.24, green: 0.84, blue: 0.50, alpha: 1)
-                : NSColor(srgbRed: 0.10, green: 0.68, blue: 0.36, alpha: 1)
-        }
+        undoButton = add("arrow.uturn.backward", "撤销", "撤销 (⌘Z)", at: x, action: #selector(undo))
+        redoButton = add("arrow.uturn.forward", "重做", "重做 (⇧⌘Z)", at: x + 32, action: #selector(redo))
+        _ = add("arrow.down.to.line", "保存", "保存 PNG (⌘S)", at: x + 65, action: #selector(save))
+        let cancel = add("xmark", "取消", "取消 (Esc)", at: x + 98, action: #selector(cancel))
+        cancel.accent = .secondaryLabelColor
+
+        let done = ToolbarButton(icon: "checkmark", label: "复制", hint: "复制并退出 (↩ / ⌘C)", primary: true)
+        done.target = self
+        done.action = #selector(copyImage)
+        shell.addSubview(done)
+        items.append((done, x + 134, 70))
+
         refresh()
     }
 
@@ -137,14 +137,14 @@ final class MarkupShelf: NSView {
     override func layout() {
         super.layout()
         let scale = bounds.width / Self.naturalWidth
-        grip.frame = CGRect(x: 4, y: 5, width: 22 * scale, height: 34)
+        grip.frame = CGRect(x: 4, y: 7, width: 18 * scale, height: 34)
         for (button, x, width) in items {
-            button.frame = CGRect(x: (x * scale).rounded(), y: 6, width: (width * scale).rounded(.down), height: 32)
+            button.frame = CGRect(x: (x * scale).rounded(), y: 8, width: (width * scale).rounded(.down), height: 32)
         }
         for (line, x) in groups {
-            line.frame = CGRect(x: (x * scale).rounded(), y: 12, width: 1, height: 20)
+            line.frame = CGRect(x: (x * scale).rounded(), y: 14, width: 1, height: 20)
         }
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 15, cornerHeight: 15, transform: nil)
     }
 
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); surface() }
@@ -169,7 +169,7 @@ final class MarkupShelf: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             shell.layer?.backgroundColor = GlintTheme.hudSurface.cgColor
             shell.layer?.borderColor = GlintTheme.hudBorder.cgColor
-            material.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0 : 0.25
+            material.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0 : 0.32
         }
     }
 
@@ -203,22 +203,20 @@ final class MarkupShelf: NSView {
     @objc private func record() { session.onRecord(recordButton) }
 }
 
-/// Feishu-style inline floating secondary options bar docked directly below (or above) MarkupShelf,
-/// featuring a directional caret pointing at the active tool, 3 tactile size dots, and 7 square color swatches.
+/// Plush frosted-glass secondary attribute dock matching MarkupShelf & ToolShelf's aesthetic,
+/// with a directional caret, tactile size dots, and circular CleanShot-style color jewels.
 final class MarkupOptionsBar: NSView {
-    static let bodyHeight: CGFloat = 38
+    static let bodyHeight: CGFloat = 42
     static let caretHeight: CGFloat = 6
     static let totalHeight: CGFloat = bodyHeight + caretHeight
 
     private let session: CaptureSession
     var onStyleChange: () -> Void = {}
     private var sizeButtons: [SizeDotButton] = []
-    private var swatchButtons: [SquareSwatchButton] = []
+    private var swatchButtons: [ColorJewelButton] = []
     private let divider = HairlineView()
 
-    /// Whether the caret points UP (sub-bar is below MarkupShelf) or DOWN (sub-bar is above MarkupShelf).
     var pointsUp = true { didSet { needsDisplay = true; layoutControls() } }
-    /// Caret horizontal center in this view's local coordinates.
     var caretX: CGFloat = 44 { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
@@ -234,20 +232,20 @@ final class MarkupOptionsBar: NSView {
     ]
 
     private static let thicknesses: [(CGFloat, CGFloat, String)] = [
-        (1.5, 5.0, "细"),
-        (3.0, 8.0, "中"),
-        (6.0, 11.0, "粗")
+        (1.5, 5.5, "细"),
+        (3.0, 8.5, "中"),
+        (6.0, 12.0, "粗")
     ]
 
     init(session: CaptureSession) {
         self.session = session
-        super.init(frame: CGRect(x: 0, y: 0, width: 296, height: Self.totalHeight))
+        super.init(frame: CGRect(x: 0, y: 0, width: 316, height: Self.totalHeight))
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.24
-        layer?.shadowRadius = 12
-        layer?.shadowOffset = CGSize(width: 0, height: -3)
+        layer?.shadowOpacity = 0.28
+        layer?.shadowRadius = 15
+        layer?.shadowOffset = CGSize(width: 0, height: -4)
 
         for (i, (_, diameter, label)) in Self.thicknesses.enumerated() {
             let dot = SizeDotButton(diameter: diameter, label: label)
@@ -259,7 +257,7 @@ final class MarkupOptionsBar: NSView {
         }
         addSubview(divider)
         for (i, (color, label)) in Self.palette.enumerated() {
-            let swatch = SquareSwatchButton(color: color, label: label)
+            let swatch = ColorJewelButton(color: color, label: label)
             swatch.tag = i
             swatch.target = self
             swatch.action = #selector(selectColor(_:))
@@ -273,10 +271,10 @@ final class MarkupOptionsBar: NSView {
     func preferredWidth(for tool: MarkTool) -> CGFloat {
         let hasW = tool.hasWidth
         let hasC = tool.hasColor
-        var w: CGFloat = 12
-        if hasW { w += 3 * 26 }
-        if hasW && hasC { w += 15 }
-        if hasC { w += CGFloat(Self.palette.count) * 26 }
+        var w: CGFloat = 14
+        if hasW { w += 3 * 27 }
+        if hasW && hasC { w += 17 }
+        if hasC { w += CGFloat(Self.palette.count) * 28 }
         w += 10
         return w
     }
@@ -316,22 +314,22 @@ final class MarkupOptionsBar: NSView {
         let bodyTop: CGFloat = pointsUp ? Self.caretHeight : 0
         let hasW = tool.hasWidth
         let hasC = tool.hasColor
-        var x: CGFloat = 10
+        var x: CGFloat = 12
 
         if hasW {
             for button in sizeButtons {
-                button.frame = CGRect(x: x, y: bodyTop + 7, width: 24, height: 24)
-                x += 26
+                button.frame = CGRect(x: x, y: bodyTop + 8, width: 26, height: 26)
+                x += 27
             }
         }
         if hasW && hasC {
-            divider.frame = CGRect(x: x + 5, y: bodyTop + 10, width: 1, height: 18)
-            x += 15
+            divider.frame = CGRect(x: x + 6, y: bodyTop + 12, width: 1, height: 18)
+            x += 17
         }
         if hasC {
             for button in swatchButtons {
-                button.frame = CGRect(x: x, y: bodyTop + 7, width: 24, height: 24)
-                x += 26
+                button.frame = CGRect(x: x, y: bodyTop + 8, width: 26, height: 26)
+                x += 28
             }
         }
     }
@@ -339,9 +337,9 @@ final class MarkupOptionsBar: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let bodyTop: CGFloat = pointsUp ? Self.caretHeight : 0
         let bodyRect = CGRect(x: 0.5, y: bodyTop + 0.5, width: bounds.width - 1, height: Self.bodyHeight - 1)
-        let r: CGFloat = 9
+        let r: CGFloat = 12
         let cx = min(max(r + 10, caretX), bounds.width - r - 10)
-        let cw: CGFloat = 6.5
+        let cw: CGFloat = 7
 
         let path = NSBezierPath()
         if pointsUp {
@@ -437,12 +435,16 @@ private final class SizeDotButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = GlintTheme.isDark(effectiveAppearance)
-        if hover && !chosen {
+        let accent = dark ? frameBlue : glintBlue
+        if chosen {
+            accent.withAlphaComponent(dark ? 0.22 : 0.12).setFill()
+            rounded(bounds, 7).fill()
+        } else if hover {
             NSColor.labelColor.withAlphaComponent(0.08).setFill()
-            rounded(bounds, 6).fill()
+            rounded(bounds, 7).fill()
         }
-        let fill: NSColor = chosen ? (dark ? frameBlue : NSColor(srgbRed: 0.20, green: 0.44, blue: 1.0, alpha: 1))
-            : (dark ? NSColor.white.withAlphaComponent(0.45) : NSColor(srgbRed: 0.56, green: 0.58, blue: 0.62, alpha: 1))
+        let fill: NSColor = chosen ? accent
+            : (dark ? NSColor.white.withAlphaComponent(0.55) : NSColor(srgbRed: 0.50, green: 0.53, blue: 0.58, alpha: 1))
         let dotRect = CGRect(x: (bounds.width - diameter) / 2, y: (bounds.height - diameter) / 2,
                              width: diameter, height: diameter)
         fill.setFill()
@@ -450,7 +452,8 @@ private final class SizeDotButton: NSButton {
     }
 }
 
-private final class SquareSwatchButton: NSButton {
+/// CleanShot X-inspired tactile circular color jewel with crisp outer ring & subtle inner check when selected.
+private final class ColorJewelButton: NSButton {
     let swatch: NSColor
     var chosen = false { didSet { needsDisplay = true } }
     private var hover = false
@@ -478,29 +481,42 @@ private final class SquareSwatchButton: NSButton {
     override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let box = CGRect(x: 3, y: 3, width: bounds.width - 6, height: bounds.height - 6)
-        let shape = rounded(box, 4)
-        swatch.setFill()
-        shape.fill()
-
         let dark = GlintTheme.isDark(effectiveAppearance)
+        let accent = dark ? frameBlue : glintBlue
+        if chosen {
+            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5))
+            accent.withAlphaComponent(0.85).setStroke()
+            ring.lineWidth = 1.6
+            ring.stroke()
+        } else if hover {
+            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5))
+            NSColor.labelColor.withAlphaComponent(0.22).setStroke()
+            ring.lineWidth = 1.2
+            ring.stroke()
+        }
+
+        let circleRect = bounds.insetBy(dx: 4, dy: 4)
+        let circle = NSBezierPath(ovalIn: circleRect)
+        swatch.setFill()
+        circle.fill()
+
         let rgb = swatch.usingColorSpace(.sRGB)
         let luminance = rgb.map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent } ?? 0.5
-        if luminance > 0.85 || (dark && luminance < 0.18) || hover {
-            NSColor.labelColor.withAlphaComponent(hover ? 0.38 : 0.22).setStroke()
-            shape.lineWidth = 1
-            shape.stroke()
+        if luminance > 0.85 || (dark && luminance < 0.18) {
+            NSColor.labelColor.withAlphaComponent(0.22).setStroke()
+            circle.lineWidth = 0.9
+            circle.stroke()
         }
 
         if chosen {
             let checkColor: NSColor = luminance > 0.72 ? NSColor(srgbRed: 0.12, green: 0.14, blue: 0.18, alpha: 1) : .white
             let check = NSBezierPath()
             // NSButton is flipped (top-down y)
-            check.move(to: CGPoint(x: box.minX + 4.3, y: box.midY + 0.3))
-            check.line(to: CGPoint(x: box.minX + 7.4, y: box.maxY - 4.6))
-            check.line(to: CGPoint(x: box.maxX - 4.0, y: box.minY + 4.8))
+            check.move(to: CGPoint(x: circleRect.minX + 4.4, y: circleRect.midY + 0.2))
+            check.line(to: CGPoint(x: circleRect.minX + 7.4, y: circleRect.maxY - 4.7))
+            check.line(to: CGPoint(x: circleRect.maxX - 4.1, y: circleRect.minY + 4.9))
             checkColor.setStroke()
-            check.lineWidth = 1.8
+            check.lineWidth = 1.75
             check.lineCapStyle = .round
             check.lineJoinStyle = .round
             check.stroke()
