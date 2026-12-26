@@ -3,6 +3,13 @@ import ServiceManagement
 
 @MainActor
 final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
+    private enum Form {
+        static let left: CGFloat = 25
+        static let controls: CGFloat = 165
+        static let right: CGFloat = 435
+        static let buttonWidth: CGFloat = 110
+        static var buttonX: CGFloat { right - buttonWidth }
+    }
     let window: NSWindow
     let content: NSView
     let preferences: Preferences
@@ -23,7 +30,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 
     init(preferences: Preferences) {
         self.preferences = preferences
-        let bounds = CGRect(x: 0, y: 0, width: 474, height: 310)
+        let bounds = CGRect(x: 0, y: 0, width: 460, height: 286)
         window = NSWindow(contentRect: bounds, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         content = FlippedView(frame: bounds)
         super.init()
@@ -32,74 +39,79 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         window.delegate = self
         window.contentView = content
 
-        section("快捷键", y: 16)
+        section("快捷键", y: 21)
         for (index, action) in ShortcutAction.allCases.enumerated() {
-            let y = CGFloat(39 + index * 35)
+            let y = CGFloat(42 + index * 34)
             addRow(title: action.title, y: y)
             let button = NSButton(title: preferences.shortcut(action).display, target: self, action: #selector(record(_:)))
             button.tag = Int(action.rawValue)
             button.bezelStyle = .rounded
-            button.font = .systemFont(ofSize: 12, weight: .medium)
-            button.frame = CGRect(x: 165, y: y - 2, width: 125, height: 28)
-            button.setAccessibilityLabel(action.title)
+            button.font = .systemFont(ofSize: 12)
+            button.frame = CGRect(x: Form.buttonX, y: y - 2, width: Form.buttonWidth, height: 28)
+            button.setAccessibilityLabel("修改\(action.title)快捷键")
             content.addSubview(button)
             shortcutButtons[action] = button
-            let hint = label("", size: 11, weight: .regular)
+            let hint = label("", size: 11)
             hint.textColor = .secondaryLabelColor
-            hint.frame = CGRect(x: 297, y: y + 3, width: 157, height: 19)
+            hint.lineBreakMode = .byTruncatingTail
+            hint.frame = CGRect(x: Form.controls, y: y + 4, width: Form.buttonX - Form.controls - 10, height: 19)
             content.addSubview(hint)
             shortcutHints[action] = hint
         }
 
-        section("文件保存", y: 120)
-        let directoryY: CGFloat = 144
-        addRow(title: "保存目录", y: directoryY)
+        section("文件保存", y: 125)
+        let directoryY: CGFloat = 146
+        addRow(title: "保存位置", y: directoryY)
         directoryPath.font = .systemFont(ofSize: 12)
         directoryPath.textColor = .secondaryLabelColor
         directoryPath.lineBreakMode = .byTruncatingMiddle
-        directoryPath.frame = CGRect(x: 168, y: directoryY + 4, width: 174, height: 20)
+        directoryPath.frame = CGRect(x: Form.controls, y: directoryY + 4,
+                                     width: Form.buttonX - Form.controls - 10, height: 20)
         content.addSubview(directoryPath)
         directoryButton = NSButton(title: "选取…", target: self, action: #selector(chooseDirectory))
-        directoryButton.frame = CGRect(x: 344, y: directoryY - 2, width: 79, height: 28)
+        directoryButton.frame = CGRect(x: Form.buttonX, y: directoryY - 2, width: Form.buttonWidth, height: 28)
         directoryButton.setAccessibilityLabel("选择保存目录")
         content.addSubview(directoryButton)
         resetDirectory = NSButton(image: symbol("xmark.circle", "恢复每次询问", size: 12) ?? NSImage(),
                                   target: self, action: #selector(clearDirectory))
         resetDirectory.isBordered = false
-        resetDirectory.frame = CGRect(x: 427, y: directoryY, width: 24, height: 24)
+        resetDirectory.frame = CGRect(x: Form.right - 23, y: directoryY, width: 23, height: 24)
         resetDirectory.toolTip = "恢复每次询问"
         resetDirectory.setAccessibilityLabel("恢复每次询问")
         content.addSubview(resetDirectory)
 
         let namingY: CGFloat = 181
-        addRow(title: "文件命名规则", y: namingY)
+        addRow(title: "文件名", y: namingY)
         ruleField = NSTextField(string: preferences.rule)
-        ruleField.frame = CGRect(x: 168, y: namingY, width: 282, height: 22)
-        ruleField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        ruleField.setAccessibilityLabel("文件命名规则")
+        ruleField.frame = CGRect(x: Form.controls, y: namingY, width: Form.right - Form.controls, height: 22)
+        ruleField.font = .systemFont(ofSize: 12)
+        ruleField.setAccessibilityLabel("文件名")
         ruleField.delegate = self
         content.addSubview(ruleField)
-        example = label("", size: 11, weight: .regular)
+        example = label("", size: 11)
         example.textColor = .secondaryLabelColor
         example.lineBreakMode = .byTruncatingMiddle
-        example.frame = CGRect(x: 169, y: namingY + 25, width: 280, height: 18)
+        example.frame = CGRect(x: Form.controls, y: namingY + 25, width: Form.right - Form.controls, height: 18)
         content.addSubview(example)
 
-        section("登录启动", y: 244)
-        addRow(title: "登录时启动 Glint", y: 269)
-        loginSwitch.frame = CGRect(x: 168, y: 269, width: 42, height: 25)
+        let loginY: CGFloat = 243
+        addRow(title: "登录时启动 Glint", y: loginY)
+        loginSwitch.sizeToFit()
+        loginSwitch.setFrameOrigin(CGPoint(x: Form.right - loginSwitch.frame.width, y: loginY))
         loginSwitch.target = self
         loginSwitch.action = #selector(toggleLogin)
         loginSwitch.setAccessibilityLabel("登录时启动 Glint")
         content.addSubview(loginSwitch)
+        let approvalX = loginSwitch.frame.minX - 95
         loginStatus.font = .systemFont(ofSize: 11)
         loginStatus.textColor = .secondaryLabelColor
-        loginStatus.frame = CGRect(x: 218, y: 272, width: 136, height: 23)
+        loginStatus.frame = CGRect(x: Form.controls, y: loginY + 5, width: approvalX - Form.controls - 8, height: 20)
+        loginStatus.lineBreakMode = .byTruncatingTail
         content.addSubview(loginStatus)
-        loginApproval.title = "登录项设置…"
+        loginApproval.title = "打开设置…"
         loginApproval.target = self
         loginApproval.action = #selector(openLoginSettings)
-        loginApproval.frame = CGRect(x: 351, y: 266, width: 103, height: 30)
+        loginApproval.frame = CGRect(x: approvalX, y: loginY - 2, width: 86, height: 28)
         content.addSubview(loginApproval)
         refreshLogin()
         updateExample(persist: false)
@@ -122,13 +134,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private func refreshLogin() {
         let state = SMAppService.mainApp.status
         loginSwitch.state = state == .enabled || state == .requiresApproval ? .on : .off
-        loginApproval.isHidden = state != .requiresApproval
-        switch state {
-        case .enabled: loginStatus.stringValue = "已启用"
-        case .requiresApproval: loginStatus.stringValue = "等待在系统设置中允许"
-        case .notFound: loginStatus.stringValue = "尚未注册"
-        default: loginStatus.stringValue = ""
-        }
+        let awaitingApproval = state == .requiresApproval
+        loginApproval.isHidden = !awaitingApproval
+        loginStatus.isHidden = !awaitingApproval
+        loginStatus.stringValue = awaitingApproval ? "请在系统设置中允许" : ""
+        loginStatus.toolTip = nil
     }
 
     @objc private func toggleLogin() {
@@ -138,7 +148,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
             refreshLogin()
         } catch {
             refreshLogin()
-            loginStatus.stringValue = error.localizedDescription
+            loginStatus.isHidden = false
+            loginStatus.stringValue = "无法更改登录启动"
             loginStatus.toolTip = error.localizedDescription
         }
     }
@@ -192,6 +203,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         directoryPath.setAccessibilityValue(directory?.path ?? "每次询问")
         directoryButton.toolTip = directory?.path
         resetDirectory.isHidden = directory == nil
+        directoryButton.frame.size.width = Form.buttonWidth - (directory == nil ? 0 : 27)
     }
 
     @objc private func chooseDirectory() {
@@ -220,24 +232,21 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     }
 
     private func section(_ title: String, y: CGFloat) {
-        let heading = label(title, size: 12, weight: .semibold)
-        heading.frame = CGRect(x: 23, y: y, width: 82, height: 18)
+        let heading = label(title, size: 12)
+        heading.frame = CGRect(x: Form.left, y: y, width: 110, height: 18)
         heading.textColor = .secondaryLabelColor
         content.addSubview(heading)
-        let divider = NSBox(frame: CGRect(x: 107, y: y + 8, width: 343, height: 1))
-        divider.boxType = .separator
-        content.addSubview(divider)
     }
 
     private func addRow(title: String, y: CGFloat) {
-        let field = label(title, size: 13, weight: .regular)
-        field.frame = CGRect(x: 23, y: y + 3, width: 138, height: 20)
+        let field = label(title, size: 13)
+        field.frame = CGRect(x: Form.left, y: y + 3, width: Form.controls - Form.left - 10, height: 20)
         content.addSubview(field)
     }
 
-    private func label(_ value: String, size: CGFloat, weight: NSFont.Weight) -> NSTextField {
+    private func label(_ value: String, size: CGFloat) -> NSTextField {
         let field = NSTextField(labelWithString: value)
-        field.font = .systemFont(ofSize: size, weight: weight)
+        field.font = .systemFont(ofSize: size)
         return field
     }
 }

@@ -17,6 +17,7 @@ enum Preview {
         let preferences = Preferences(fixture)
         let settings = SettingsController(preferences: preferences)
         let welcome = Welcome(shortcut: "⇧⌘A", access: { false }) { _ in }
+        let authorizedWelcome = Welcome(shortcut: "⇧⌘A", access: { true }) { _ in }
         let record = RecordSetup { _ in }
         let menu = CaptureMenu()
         menu.apply(preferences.shortcut(.capture), conflicted: false)
@@ -51,6 +52,8 @@ enum Preview {
                      to: directory.appendingPathComponent("menu-\(suffix).png"), background: true)
             try save(welcome.content, appearance: appearance,
                      to: directory.appendingPathComponent("welcome-\(suffix).png"), background: true)
+            try save(authorizedWelcome.content, appearance: appearance,
+                     to: directory.appendingPathComponent("welcome-authorized-\(suffix).png"), background: true)
             try save(record.view, appearance: appearance,
                      to: directory.appendingPathComponent("record-setup-\(suffix).png"), background: true)
         }

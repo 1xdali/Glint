@@ -246,3 +246,30 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     session.transferPointer(CGPoint(x: -40, y: 36))
     #expect(session.toolbarScreen == 0)
 }
+
+@Test @MainActor func welcomeRoutesThePrimaryActionThroughPermissionAndRefreshesOnReturn() throws {
+    var allowed = false
+    var requests = 0
+    var results: [Bool] = []
+    let guide = Welcome(shortcut: "⇧⌘A", access: { allowed }, requestAccess: { requests += 1 }) {
+        results.append($0)
+    }
+    let primary = try #require(guide.content.subviews.compactMap { $0 as? NSButton }
+        .first { $0.identifier?.rawValue == "welcome-primary" })
+    #expect(primary.title == "打开系统设置")
+    #expect(primary.keyEquivalent == "\r")
+    primary.performClick(nil)
+    #expect(requests == 1)
+    #expect(results.isEmpty)
+
+    allowed = true
+    guide.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+    #expect(primary.title == "试一次")
+    primary.performClick(nil)
+    #expect(results == [true])
+
+    allowed = false
+    primary.performClick(nil)
+    #expect(requests == 2)
+    #expect(results == [true])
+}

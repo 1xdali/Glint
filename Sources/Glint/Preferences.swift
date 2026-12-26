@@ -5,7 +5,7 @@ enum ShortcutAction: UInt32, CaseIterable {
     case display = 1
     case capture
 
-    var title: String { self == .display ? "全屏快捷键" : "统一入口快捷键" }
+    var title: String { self == .display ? "全屏截图" : "截图工具" }
     var defaultKey: Shortcut {
         Shortcut(code: UInt32(kVK_ANSI_A), modifiers: UInt32(cmdKey | shiftKey | (self == .display ? optionKey : 0)),
                  label: "A")
