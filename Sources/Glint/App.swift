@@ -323,7 +323,9 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 if options.camera, !(await AVCaptureDevice.requestAccess(for: .video)) { throw NSError(domain: "Glint", code: 2, userInfo: [NSLocalizedDescriptionKey: "摄像头权限未授权。"]) }
                 guard session != nil else { return }
                 dismissOverlay(restore: false)
-                let border = RecordFrameOverlay(frame: transform.rect(rect)); border.show(); frameOverlay = border
+                let border = RecordFrameOverlay(displayFrame: display.appKitFrame,
+                                                cutout: rect.offsetBy(dx: -display.rect.minX, dy: -display.rect.minY))
+                border.show(); frameOverlay = border
                 var cancelled = false
                 cMon = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { if $0.keyCode == 53 { cancelled = true } }
                 lcMon = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { if $0.keyCode == 53 { cancelled = true; return nil }; return $0 }

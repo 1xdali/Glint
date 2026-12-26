@@ -136,24 +136,40 @@ private final class RecordIndicatorDot: NSView {
     }
 }
 
+/// Full-display click-through dimmed mask + theme-colored recording border + 3-2-1 countdown (excluded from SCContentFilter).
 final class RecordFrameView: NSView {
+    let cutout: CGRect
     var paused = false { didSet { needsDisplay = true } }
     var countdown: Int? { didSet { needsDisplay = true } }
     override var isFlipped: Bool { true }
+
+    init(frame: CGRect, cutout: CGRect) { self.cutout = cutout; super.init(frame: frame) }
+    required init?(coder: NSCoder) { fatalError() }
+
     override func draw(_ dirtyRect: NSRect) {
-        let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 3, yRadius: 3)
-        (paused ? NSColor.systemOrange : glintRed).withAlphaComponent(0.92).setStroke(); p.lineWidth = 2
-        if paused { let d: [CGFloat] = [6, 4]; p.setLineDash(d, count: 2, phase: 0) }
-        p.stroke()
+        // Dim everything outside the recording region so focus stays cleanly on the recorded area
+        let scrim = NSBezierPath(rect: bounds)
+        scrim.append(NSBezierPath(rect: cutout))
+        scrim.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.42).setFill()
+        scrim.fill()
+
+        // Theme-colored border sitting just outside the cutout
+        let border = NSBezierPath(roundedRect: cutout.insetBy(dx: -1.5, dy: -1.5), xRadius: 3, yRadius: 3)
+        frameBlue.withAlphaComponent(paused ? 0.72 : 0.95).setStroke()
+        border.lineWidth = 2
+        if paused { let d: [CGFloat] = [6, 4]; border.setLineDash(d, count: 2, phase: 0) }
+        border.stroke()
+
         if let countdown {
-            let b = CGRect(x: bounds.midX - 38, y: bounds.midY - 38, width: 76, height: 76)
+            let b = CGRect(x: cutout.midX - 38, y: cutout.midY - 38, width: 76, height: 76)
             NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.86).setFill(); NSBezierPath(ovalIn: b).fill()
-            NSColor.white.withAlphaComponent(0.16).setStroke(); let ring = NSBezierPath(ovalIn: b.insetBy(dx: 1, dy: 1)); ring.lineWidth = 1.2; ring.stroke()
+            frameBlue.withAlphaComponent(0.55).setStroke(); let ring = NSBezierPath(ovalIn: b.insetBy(dx: 1, dy: 1)); ring.lineWidth = 1.4; ring.stroke()
             let na: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 34, weight: .bold), .foregroundColor: NSColor.white]
             let ns = "\(countdown)" as NSString, nsz = ns.size(withAttributes: na)
             ns.draw(at: CGPoint(x: b.midX - nsz.width / 2, y: b.midY - nsz.height / 2), withAttributes: na)
             let ha: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white.withAlphaComponent(0.92)]
-            let hs = ("Esc 取消" as NSString).size(withAttributes: ha), pr = CGRect(x: bounds.midX - (hs.width + 18) / 2, y: b.maxY + 10, width: hs.width + 18, height: 22)
+            let hs = ("Esc 取消" as NSString).size(withAttributes: ha), pr = CGRect(x: cutout.midX - (hs.width + 18) / 2, y: b.maxY + 10, width: hs.width + 18, height: 22)
             NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.82).setFill(); rounded(pr, 11).fill()
             ("Esc 取消" as NSString).draw(at: CGPoint(x: pr.midX - hs.width / 2, y: pr.midY - hs.height / 2), withAttributes: ha)
         }
@@ -163,10 +179,10 @@ final class RecordFrameView: NSView {
 @MainActor
 final class RecordFrameOverlay {
     let panel: NSPanel, view: RecordFrameView
-    init(frame: CGRect) {
-        let outer = frame.insetBy(dx: -3, dy: -3)
-        panel = makeFloatingPanel(rect: outer, ignoresMouse: true, shadow: false)
-        view = RecordFrameView(frame: CGRect(origin: .zero, size: outer.size)); panel.contentView = view
+    init(displayFrame: CGRect, cutout: CGRect) {
+        panel = makeFloatingPanel(rect: displayFrame, ignoresMouse: true, shadow: false)
+        view = RecordFrameView(frame: CGRect(origin: .zero, size: displayFrame.size), cutout: cutout)
+        panel.contentView = view
     }
     func show() { panel.orderFrontRegardless() }
     func close() { panel.orderOut(nil) }
