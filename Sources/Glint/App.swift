@@ -352,7 +352,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             session?.onChange()
             return
         }
-        let size = CGSize(width: 435, height: 46)
+        let size = CGSize(width: 462, height: 46)
         let placement = toolbarFrame(selection: rect, visible: display.visible, size: size)
         let controls = ScrollingCapture(frame: CGRect(origin: .zero, size: size),
                                         placement: transform.rect(placement), region: rect,
@@ -465,7 +465,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                     let frame = CGRect(x: rect.maxX - width - 9, y: rect.maxY - height - 9, width: width, height: height)
                     camera = try CameraTile(frame: transform.rect(frame))
                 }
-                let placement = toolbarFrame(selection: rect, visible: display.visible, size: CGSize(width: 282, height: 44))
+                let placement = toolbarFrame(selection: rect, visible: display.visible, size: CGSize(width: 282, height: 42))
                 let panel = RegionRecorder.panel(at: transform.rect(placement))
                 panel.orderFrontRegardless()
                 controls = panel

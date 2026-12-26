@@ -19,13 +19,87 @@ struct MovieOptions {
     var cursor = true
 }
 
+private final class OptionTile: NSButton {
+    let iconName: String
+    let labelText: String
+    private var hover = false
+    private var tracking: NSTrackingArea?
+    override var isFlipped: Bool { true }
+
+    init(icon: String, title: String, on: Bool = false) {
+        self.iconName = icon
+        self.labelText = title
+        super.init(frame: .zero)
+        isBordered = false
+        setButtonType(.toggle)
+        state = on ? .on : .off
+        setAccessibilityLabel(title)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let active = state == .on && isEnabled
+        let accent = dark ? frameBlue : glintBlue
+        let shape = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 10)
+
+        let fill: NSColor
+        let border: NSColor
+        if active {
+            fill = accent.withAlphaComponent(dark ? 0.20 : 0.11)
+            border = accent.withAlphaComponent(dark ? 0.55 : 0.45)
+        } else {
+            fill = hover && isEnabled ? GlintTheme.controlHover : GlintTheme.cardFill
+            border = GlintTheme.cardBorder
+        }
+        fill.setFill()
+        shape.fill()
+        border.setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+
+        let alpha: CGFloat = isEnabled ? 1.0 : 0.38
+        let iconTint = (active ? accent : NSColor.secondaryLabelColor).withAlphaComponent(alpha)
+        let textTint = (active ? NSColor.labelColor : NSColor.secondaryLabelColor).withAlphaComponent(alpha)
+
+        if let img = symbol(iconName, labelText, size: 14, weight: active ? .semibold : .medium) {
+            let iconRect = CGRect(x: 12, y: (bounds.height - img.size.height) / 2,
+                                  width: img.size.width, height: img.size.height)
+            drawTinted(img, in: iconRect, color: iconTint)
+        }
+
+        let font = NSFont.systemFont(ofSize: 12.5, weight: active ? .semibold : .medium)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textTint]
+        let size = (labelText as NSString).size(withAttributes: attrs)
+        (labelText as NSString).draw(at: CGPoint(x: 36, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+
+        if active, let check = symbol("checkmark.circle.fill", "", size: 12, weight: .semibold) {
+            let r = CGRect(x: bounds.width - 22, y: (bounds.height - check.size.height) / 2,
+                           width: check.size.width, height: check.size.height)
+            drawTinted(check, in: r, color: accent)
+        }
+    }
+}
+
 @MainActor
 final class RecordSetup: NSViewController {
     private let format = NSSegmentedControl(labels: ["MP4", "GIF"], trackingMode: .selectOne, target: nil, action: nil)
-    private let sound = NSButton(checkboxWithTitle: "系统声音", target: nil, action: nil)
-    private let mic = NSButton(checkboxWithTitle: "麦克风", target: nil, action: nil)
-    private let camera = NSButton(checkboxWithTitle: "摄像头", target: nil, action: nil)
-    private let cursor = NSButton(checkboxWithTitle: "鼠标指针", target: nil, action: nil)
+    private let sound = OptionTile(icon: "speaker.wave.2", title: "系统声音")
+    private let mic = OptionTile(icon: "mic", title: "麦克风")
+    private let camera = OptionTile(icon: "video", title: "摄像头")
+    private let cursor = OptionTile(icon: "cursorarrow", title: "鼠标指针", on: true)
     private let onStart: (MovieOptions) -> Void
 
     init(onStart: @escaping (MovieOptions) -> Void) {
@@ -35,32 +109,47 @@ final class RecordSetup: NSViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let size = CGSize(width: 281, height: 176)
-        view = FlippedView(frame: CGRect(origin: .zero, size: size))
+        let size = CGSize(width: 298, height: 214)
+        view = CanvasView(frame: CGRect(origin: .zero, size: size))
         preferredContentSize = size
+
         let title = NSTextField(labelWithString: "录制选区")
-        title.font = .systemFont(ofSize: 15, weight: .semibold)
-        title.frame = CGRect(x: 16, y: 15, width: 112, height: 25)
+        title.font = .systemFont(ofSize: 14, weight: .semibold)
+        title.frame = CGRect(x: 16, y: 16, width: 112, height: 22)
         view.addSubview(title)
-        format.frame = CGRect(x: 136, y: 14, width: 128, height: 24)
+
+        format.frame = CGRect(x: 174, y: 14, width: 108, height: 24)
         format.selectedSegment = 0
         format.target = self
         format.action = #selector(changeFormat)
         view.addSubview(format)
-        for (index, button) in [sound, mic, camera, cursor].enumerated() {
-            button.frame = CGRect(x: 17 + 126 * (index % 2), y: 52 + 32 * (index / 2), width: 121, height: 24)
-            view.addSubview(button)
+
+        let tiles = [sound, mic, camera, cursor]
+        for (index, tile) in tiles.enumerated() {
+            let col = index % 2
+            let row = index / 2
+            tile.frame = CGRect(x: 16 + CGFloat(col) * 137, y: 52 + CGFloat(row) * 52, width: 129, height: 44)
+            tile.target = self
+            tile.action = #selector(toggleTile(_:))
+            view.addSubview(tile)
         }
-        cursor.state = .on
-        let start = NSButton(title: "开始录制", target: self, action: #selector(start))
-        start.bezelColor = glintBlue
-        start.frame = CGRect(x: 15, y: 124, width: 251, height: 33)
+
+        let start = ActionPillButton(title: "开始录制", symbol: "record.circle.fill", style: .destructive,
+                                     target: self, action: #selector(start))
+        start.cornerRadius = 9
+        start.fontSize = 13
+        start.frame = CGRect(x: 16, y: 162, width: 266, height: 36)
         view.addSubview(start)
     }
 
+    @objc private func toggleTile(_ sender: NSButton) { sender.needsDisplay = true }
+
     @objc private func changeFormat() {
-        sound.isEnabled = format.selectedSegment == 0
-        mic.isEnabled = sound.isEnabled
+        let mp4 = format.selectedSegment == 0
+        sound.isEnabled = mp4
+        mic.isEnabled = mp4
+        sound.needsDisplay = true
+        mic.needsDisplay = true
     }
 
     @objc private func start() {
@@ -141,34 +230,86 @@ enum MovieExport {
     }
 }
 
-final class RecordingBar: NSVisualEffectView {
+private final class RecordIndicatorDot: NSView {
+    var paused = false { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        let color = paused ? NSColor.systemOrange : glintRed
+        color.withAlphaComponent(0.26).setFill()
+        NSBezierPath(ovalIn: bounds).fill()
+        color.setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: 3, dy: 3)).fill()
+    }
+}
+
+final class RecordingBar: NSView {
     let timer = NSTextField(labelWithString: "00:00")
-    let pause = NSButton()
-    let stop = NSButton()
+    let pause = ActionPillButton(title: "暂停", symbol: "pause.fill", style: .secondary)
+    let stop = ActionPillButton(title: "停止", symbol: "stop.fill", style: .destructive)
+    private let indicator = RecordIndicatorDot()
+    private let material = NSVisualEffectView()
+
+    override var isFlipped: Bool { true }
 
     init(size: CGSize) {
         super.init(frame: CGRect(origin: .zero, size: size))
-        material = .popover
-        state = .active
         wantsLayer = true
-        layer?.cornerRadius = 11
+        layer?.cornerRadius = size.height / 2
         layer?.masksToBounds = true
-        let grip = ShelfGrip(frame: CGRect(x: 5, y: 5, width: 27, height: 34))
+        layer?.borderWidth = 1
+
+        material.frame = bounds
+        material.autoresizingMask = [.width, .height]
+        material.material = .popover
+        material.state = .active
+        addSubview(material)
+
+        let grip = ShelfGrip(frame: CGRect(x: 8, y: 5, width: 16, height: size.height - 10))
         grip.movesWindow = true
         grip.toolTip = "拖动录制控制条"
         addSubview(grip)
-        pause.title = "暂停"
-        pause.frame = CGRect(x: 34, y: 7, width: 65, height: 30)
-        addSubview(pause)
-        timer.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-        timer.alignment = .center
-        timer.frame = CGRect(x: 103, y: 13, width: 61, height: 19)
+
+        indicator.frame = CGRect(x: 28, y: (size.height - 14) / 2, width: 14, height: 14)
+        addSubview(indicator)
+
+        timer.font = .monospacedDigitSystemFont(ofSize: 13.5, weight: .semibold)
+        timer.alignment = .left
+        timer.frame = CGRect(x: 47, y: (size.height - 18) / 2, width: 52, height: 18)
         addSubview(timer)
-        stop.title = "结束录制"
-        stop.bezelColor = .systemRed
-        stop.frame = CGRect(x: 174, y: 7, width: 99, height: 30)
+
+        addSubview(HairlineView(frame: CGRect(x: 102, y: 12, width: 1, height: size.height - 24)))
+
+        pause.cornerRadius = 14
+        pause.fontSize = 12
+        pause.frame = CGRect(x: 112, y: (size.height - 28) / 2, width: 74, height: 28)
+        addSubview(pause)
+
+        stop.cornerRadius = 14
+        stop.fontSize = 12
+        stop.frame = CGRect(x: size.width - 88, y: (size.height - 28) / 2, width: 80, height: 28)
         addSubview(stop)
+        updateSurface()
     }
+
+    func setPaused(_ paused: Bool) {
+        indicator.paused = paused
+        pause.title = paused ? "继续" : "暂停"
+        pause.symbolName = paused ? "play.fill" : "pause.fill"
+        pause.needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateSurface()
+    }
+
+    private func updateSurface() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = GlintTheme.hudSurface.cgColor
+            layer?.borderColor = GlintTheme.hudBorder.cgColor
+            material.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0 : 0.30
+        }
+    }
+
     required init?(coder: NSCoder) { fatalError() }
 }
 
@@ -179,8 +320,8 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
     private let controls: NSPanel
     private let bar: RecordingBar
     private var timerLabel: NSTextField { bar.timer }
-    private var pause: NSButton { bar.pause }
-    private var stop: NSButton { bar.stop }
+    private var pause: ActionPillButton { bar.pause }
+    private var stop: ActionPillButton { bar.stop }
     private let folder: URL
     private var timer: Timer?
     private var segment: (SCRecordingOutput, URL)?
@@ -270,7 +411,7 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
             do { try stream.removeRecordingOutput(output) }
             catch { lastError = error; finish() }
         } else {
-            pause.title = "暂停"
+            bar.setPaused(false)
             do { try addSegment() }
             catch { lastError = error; finish() }
         }
@@ -281,7 +422,8 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
         ending = true
         pause.isEnabled = false
         stop.isEnabled = false
-        stop.title = "正在完成"
+        stop.title = "完成中"
+        stop.needsDisplay = true
         if let (output, _) = segment, active {
             do { try stream.removeRecordingOutput(output); return }
             catch { lastError = error }
@@ -318,7 +460,7 @@ final class RegionRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
         }
         if let error { lastError = error; ending = true }
         if ending { Task { await finishStream() } }
-        else { pause.title = "继续"; pause.isEnabled = true; updateTime() }
+        else { bar.setPaused(true); pause.isEnabled = true; updateTime() }
     }
 
     nonisolated func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
@@ -399,11 +541,12 @@ final class MovieReview: NSObject, NSWindowDelegate {
     private let format: MovieFormat
     private let folder: URL
     private let prefs: Preferences
+    private let playButton = ActionPillButton(title: "", symbol: "play.fill", style: .secondary)
     private let trimBar = TrimBar()
     private let timing = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
-    private let save = NSButton()
-    private let copy = NSButton()
+    private let save = ActionPillButton(title: "", symbol: "arrow.down.to.line", style: .secondary)
+    private let copy = ActionPillButton(title: "", symbol: "doc.on.doc", style: .primary)
     private var exporting = false
     private var playbackBoundary: Any?
     private var clipboardFile: URL?
@@ -415,22 +558,34 @@ final class MovieReview: NSObject, NSWindowDelegate {
         self.format = format
         self.folder = folder
         prefs = preferences
-        let frame = CGRect(x: 0, y: 0, width: 620, height: 450)
-        content = FlippedView(frame: frame)
+        let frame = CGRect(x: 0, y: 0, width: 644, height: 472)
+        content = CanvasView(frame: frame)
         window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
         window.title = "Glint · 录制预览"
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentView = content
-        playerView.frame = CGRect(x: 0, y: 0, width: 620, height: 328)
+
+        // Framed studio video stage
+        let stage = NSView(frame: CGRect(x: 18, y: 16, width: 608, height: 332))
+        stage.wantsLayer = true
+        stage.layer?.cornerRadius = 12
+        stage.layer?.masksToBounds = true
+        stage.layer?.backgroundColor = NSColor(srgbRed: 0.06, green: 0.075, blue: 0.10, alpha: 1).cgColor
+        stage.layer?.borderWidth = 1
+        stage.layer?.borderColor = NSColor.white.withAlphaComponent(0.10).cgColor
+        content.addSubview(stage)
+
+        playerView.frame = stage.bounds
         playerView.player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         playerView.controlsStyle = .none
-        content.addSubview(playerView)
-        poster.frame = playerView.frame
+        stage.addSubview(playerView)
+        poster.frame = stage.bounds
         poster.imageScaling = .scaleProportionallyUpOrDown
         poster.isHidden = true
-        content.addSubview(poster)
+        stage.addSubview(poster)
+
         if let initialFrame {
             showPoster(initialFrame)
         } else {
@@ -443,57 +598,86 @@ final class MovieReview: NSObject, NSWindowDelegate {
             }
         }
 
-        let play = NSButton(image: symbol("play.fill", "播放选段") ?? NSImage(), target: self, action: #selector(playPause))
-        play.frame = CGRect(x: 13, y: 343, width: 35, height: 28)
-        play.toolTip = "播放或暂停选段"
-        content.addSubview(play)
-        trimBar.frame = CGRect(x: 62, y: 345, width: 537, height: 25)
+        // Timeline scrubber card
+        let scrubberCard = CardView(frame: CGRect(x: 18, y: 360, width: 608, height: 48), radius: 11)
+        content.addSubview(scrubberCard)
+
+        playButton.target = self
+        playButton.action = #selector(playPause)
+        playButton.cornerRadius = 15
+        playButton.frame = CGRect(x: 10, y: 9, width: 30, height: 30)
+        playButton.toolTip = "播放或暂停选段"
+        scrubberCard.addSubview(playButton)
+
+        trimBar.frame = CGRect(x: 50, y: 10, width: 546, height: 28)
         trimBar.duration = duration
         trimBar.end = duration
         trimBar.changed = { [weak self] point in
             guard let self else { return }
             self.poster.isHidden = true
             self.playerView.player?.pause()
+            self.playButton.symbolName = "play.fill"
             self.playerView.player?.seek(to: self.time(point), toleranceBefore: .zero, toleranceAfter: .zero)
             self.updateTiming()
         }
-        content.addSubview(trimBar)
+        scrubberCard.addSubview(trimBar)
+
+        // Bottom footer bar
         timing.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        timing.frame = CGRect(x: 19, y: 410, width: 213, height: 19)
+        timing.textColor = .labelColor
+        timing.frame = CGRect(x: 20, y: 428, width: 170, height: 18)
         content.addSubview(timing)
-        status.font = .systemFont(ofSize: 11)
+
+        status.font = .systemFont(ofSize: 11.5)
         status.textColor = .secondaryLabelColor
-        status.frame = CGRect(x: 19, y: 384, width: 430, height: 20)
+        status.lineBreakMode = .byTruncatingTail
+        status.frame = CGRect(x: 192, y: 428, width: 200, height: 18)
         status.stringValue = interrupted ? "录制中断，已保留可用片段。" : ""
         content.addSubview(status)
+
         save.title = "保存 \(format.ext.uppercased())"
         save.target = self
         save.action = #selector(saveFile)
-        save.frame = CGRect(x: 401, y: 403, width: 91, height: 33)
+        save.cornerRadius = 8
+        save.fontSize = 12.5
+        save.frame = CGRect(x: 398, y: 420, width: 102, height: 32)
         content.addSubview(save)
-        copy.title = format == .mp4 ? "复制视频文件" : "复制 GIF"
+
+        copy.title = format == .mp4 ? "复制视频" : "复制 GIF"
         copy.target = self
         copy.action = #selector(copyFile)
-        copy.bezelColor = glintBlue
-        copy.frame = CGRect(x: 493, y: 403, width: 114, height: 33)
+        copy.cornerRadius = 8
+        copy.fontSize = 12.5
+        copy.frame = CGRect(x: 508, y: 420, width: 118, height: 32)
         content.addSubview(copy)
+
         updateTiming()
         window.center()
     }
 
     private func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 600) }
-    private func updateTiming() { timing.stringValue = String(format: "%.2f – %.2f 秒", trimBar.start, trimBar.end) }
+    private func updateTiming() {
+        let span = max(0, trimBar.end - trimBar.start)
+        timing.stringValue = String(format: "%.2f – %.2f 秒  (%.1fs)", trimBar.start, trimBar.end, span)
+    }
 
     @objc private func playPause() {
         poster.isHidden = true
         guard let player = playerView.player else { return }
-        if player.rate != 0 { player.pause(); return }
+        if player.rate != 0 {
+            player.pause()
+            playButton.symbolName = "play.fill"
+            return
+        }
         if let playbackBoundary { player.removeTimeObserver(playbackBoundary) }
         playbackBoundary = player.addBoundaryTimeObserver(forTimes: [NSValue(time: time(trimBar.end))], queue: .main) {
-            [weak player] in player?.pause()
+            [weak self, weak player] in
+            player?.pause()
+            Task { @MainActor in self?.playButton.symbolName = "play.fill" }
         }
         player.seek(to: time(trimBar.start), toleranceBefore: .zero, toleranceAfter: .zero)
         player.play()
+        playButton.symbolName = "pause.fill"
     }
 
     private func showPoster(_ frame: CGImage) {
@@ -549,7 +733,7 @@ final class MovieReview: NSObject, NSWindowDelegate {
                         clipboardFile = output
                     }
                 }
-                status.stringValue = toClipboard ? "已复制" : "已保存 \(output.lastPathComponent)"
+                status.stringValue = toClipboard ? "已复制到剪贴板" : "已保存 \(output.lastPathComponent)"
             } catch {
                 status.stringValue = error.localizedDescription
                 status.toolTip = error.localizedDescription
@@ -580,30 +764,43 @@ final class TrimBar: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let track = CGRect(x: 4, y: 4, width: bounds.width - 8, height: bounds.height - 8)
-        NSColor.labelColor.withAlphaComponent(0.10).setFill()
-        rounded(track, 5).fill()
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let accent = dark ? frameBlue : glintBlue
+        let track = CGRect(x: 6, y: 4, width: bounds.width - 12, height: bounds.height - 8)
+        GlintTheme.controlFill.setFill()
+        rounded(track, 6).fill()
+
+        // Subtle filmstrip tick marks
+        NSColor.labelColor.withAlphaComponent(dark ? 0.12 : 0.08).setFill()
+        let step: CGFloat = 14
+        var tx = track.minX + 10
+        while tx < track.maxX - 10 {
+            CGRect(x: tx, y: track.minY + 5, width: 1, height: track.height - 10).fill()
+            tx += step
+        }
+
         let left = position(start), right = position(end)
-        let active = CGRect(x: left, y: track.minY, width: right - left, height: track.height)
-        glintBlue.withAlphaComponent(0.22).setFill()
-        rounded(active, 4).fill()
-        glintBlue.setStroke()
-        let outline = rounded(active, 4)
-        outline.lineWidth = 1
-        outline.stroke()
+        let active = CGRect(x: left, y: track.minY, width: max(12, right - left), height: track.height)
+        accent.withAlphaComponent(dark ? 0.22 : 0.15).setFill()
+        rounded(active, 5).fill()
+
+        // Top and bottom active accent rails
+        accent.setFill()
+        CGRect(x: left, y: track.minY, width: active.width, height: 2).fill()
+        CGRect(x: left, y: track.maxY - 2, width: active.width, height: 2).fill()
+
+        // Tactile rounded grabber handles
         for x in [left, right] {
-            glintBlue.setFill()
-            rounded(CGRect(x: x - 4, y: 1, width: 8, height: bounds.height - 2), 3).fill()
-            NSColor.white.setStroke()
-            let grip = NSBezierPath()
-            grip.move(to: CGPoint(x: x, y: 8))
-            grip.line(to: CGPoint(x: x, y: bounds.height - 8))
-            grip.stroke()
+            let handleRect = CGRect(x: x - 6, y: 1, width: 12, height: bounds.height - 2)
+            accent.setFill()
+            rounded(handleRect, 4).fill()
+            NSColor.white.withAlphaComponent(0.92).setFill()
+            rounded(CGRect(x: x - 1, y: 8, width: 2, height: bounds.height - 16), 1).fill()
         }
     }
 
     private func position(_ seconds: Double) -> CGFloat {
-        6 + CGFloat(seconds / max(0.001, duration)) * (bounds.width - 12)
+        8 + CGFloat(seconds / max(0.001, duration)) * (bounds.width - 16)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -621,7 +818,7 @@ final class TrimBar: NSView {
         change((editsStart ? start : end) + (event.keyCode == 123 ? -0.1 : 0.1))
     }
 
-    private func seconds(at x: CGFloat) -> Double { Double((x - 6) / max(1, bounds.width - 12)) * duration }
+    private func seconds(at x: CGFloat) -> Double { Double((x - 8) / max(1, bounds.width - 16)) * duration }
     private func change(_ value: Double) {
         let minimum = min(0.1, duration)
         if editsStart { start = min(max(0, value), end - minimum) }

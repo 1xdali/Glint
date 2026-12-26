@@ -122,16 +122,102 @@ private actor ScrollAssembly {
     func thumbnail() -> CGImage? { stitcher.image(maxHeight: 380) }
 }
 
+private final class ScrollHudShell: NSView {
+    private let material = NSVisualEffectView()
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 13
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1
+        material.frame = bounds
+        material.autoresizingMask = [.width, .height]
+        material.material = .popover
+        material.state = .active
+        addSubview(material)
+        updateSurface()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateSurface()
+    }
+
+    private func updateSurface() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = GlintTheme.hudSurface.cgColor
+            layer?.borderColor = GlintTheme.hudBorder.cgColor
+            material.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0 : 0.30
+        }
+    }
+}
+
+private final class ScrollPreviewCard: NSView {
+    let imageView = NSImageView()
+    private let header = NSTextField(labelWithString: "长图预览")
+    private let imageFrame = NSView()
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1
+
+        header.font = .systemFont(ofSize: 11, weight: .semibold)
+        header.textColor = .secondaryLabelColor
+        header.alignment = .center
+        addSubview(header)
+
+        imageFrame.wantsLayer = true
+        imageFrame.layer?.cornerRadius = 7
+        imageFrame.layer?.masksToBounds = true
+        addSubview(imageFrame)
+
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageFrame.addSubview(imageView)
+        updateSurface()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        header.frame = CGRect(x: 8, y: 8, width: bounds.width - 16, height: 15)
+        imageFrame.frame = CGRect(x: 8, y: 28, width: bounds.width - 16, height: max(20, bounds.height - 36))
+        imageView.frame = imageFrame.bounds
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateSurface()
+    }
+
+    private func updateSurface() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let dark = GlintTheme.isDark(effectiveAppearance)
+            layer?.backgroundColor = GlintTheme.hudSurface.cgColor
+            layer?.borderColor = GlintTheme.hudBorder.cgColor
+            imageFrame.layer?.backgroundColor = (dark
+                ? NSColor(srgbRed: 0.07, green: 0.08, blue: 0.11, alpha: 1)
+                : NSColor(srgbRed: 0.92, green: 0.935, blue: 0.96, alpha: 1)).cgColor
+        }
+    }
+}
+
 @MainActor
 final class ScrollingCapture: NSObject {
     enum Completion { case ready(CGImage, Bool), edit(CGImage), cancelled, failed(Error) }
     private let panel: NSPanel
     private let status = NSTextField(labelWithString: "正在准备…")
-    private let copy = NSButton(title: "复制", target: nil, action: nil)
-    private let save = NSButton(title: "保存", target: nil, action: nil)
-    private let edit = NSButton(title: "编辑", target: nil, action: nil)
-    private let auto = NSButton(title: "自动滚动", target: nil, action: nil)
-    private let thumbnail = NSImageView()
+    private let copy = ActionPillButton(title: "复制", style: .primary)
+    private let save = ActionPillButton(title: "保存", style: .secondary)
+    private let edit = ActionPillButton(title: "编辑", style: .secondary)
+    private let auto = ActionPillButton(title: "自动滚动", style: .secondary)
+    private let previewCard: ScrollPreviewCard
     private let previewPanel: NSPanel
     private let region: CGRect
     private var autoEnabled = false
@@ -150,14 +236,15 @@ final class ScrollingCapture: NSObject {
         self.region = region
         panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
-        let previewWidth: CGFloat = 148
-        let previewHeight = min(340, visible.height * 0.60)
+        let previewWidth: CGFloat = 158
+        let previewHeight = min(320, visible.height * 0.56)
         let previewX = placement.maxX + previewWidth + 14 <= visible.maxX ?
             placement.maxX + 10 : max(visible.minX + 12, placement.minX - previewWidth - 10)
         let previewY = min(visible.maxY - previewHeight - 12, placement.maxY + 8)
         let previewFrame = CGRect(x: previewX, y: previewY, width: previewWidth, height: previewHeight)
         previewPanel = NSPanel(contentRect: previewFrame, styleMask: [.borderless, .nonactivatingPanel],
                               backing: .buffered, defer: false)
+        previewCard = ScrollPreviewCard(frame: CGRect(origin: .zero, size: previewFrame.size))
         super.init()
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -170,52 +257,60 @@ final class ScrollingCapture: NSObject {
         previewPanel.hidesOnDeactivate = false
         previewPanel.ignoresMouseEvents = true
         previewPanel.hasShadow = true
+        previewPanel.isOpaque = false
+        previewPanel.backgroundColor = .clear
         previewPanel.collectionBehavior = panel.collectionBehavior
-        thumbnail.imageScaling = .scaleProportionallyUpOrDown
-        thumbnail.wantsLayer = true
-        thumbnail.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        thumbnail.layer?.cornerRadius = 10
-        thumbnail.layer?.masksToBounds = true
-        previewPanel.contentView = thumbnail
+        previewPanel.contentView = previewCard
         panel.setFrame(placement, display: false)
-        let background = NSVisualEffectView(frame: CGRect(origin: .zero, size: frame.size))
-        background.material = .popover
-        background.state = .active
-        background.blendingMode = .behindWindow
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 12
-        background.layer?.masksToBounds = true
+
+        let background = ScrollHudShell(frame: CGRect(origin: .zero, size: frame.size))
         panel.contentView = background
-        let cancel = NSButton(title: "取消", target: self, action: #selector(cancelCapture))
+
+        let cancel = ActionPillButton(title: "取消", style: .ghost, target: self, action: #selector(cancelCapture))
         copy.target = self
         copy.action = #selector(copyCapture)
         save.target = self
         save.action = #selector(saveCapture)
         edit.target = self
         edit.action = #selector(editCapture)
-        edit.isEnabled = false
         auto.target = self
         auto.action = #selector(toggleAuto)
+
+        for button in [auto, edit, save, cancel, copy] {
+            button.cornerRadius = 7
+            button.fontSize = 12
+        }
+        edit.isEnabled = false
         copy.isEnabled = false
         save.isEnabled = false
-        status.font = .systemFont(ofSize: 12, weight: .medium)
-        status.textColor = .secondaryLabelColor
+
+        status.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        status.textColor = .labelColor
         status.lineBreakMode = .byTruncatingTail
-        let icon = NSImageView(image: symbol("arrow.up.and.down.text.horizontal", "滚动截屏") ?? NSImage())
-        icon.contentTintColor = .labelColor
+
+        let icon = NSImageView(image: symbol("arrow.up.and.down.text.horizontal", "滚动截屏", size: 13) ?? NSImage())
+        icon.contentTintColor = frameBlue
+
         let row = NSStackView(views: [icon, status, auto, edit, save, cancel, copy])
-        row.spacing = 7
+        row.spacing = 6
         row.alignment = .centerY
         row.translatesAutoresizingMaskIntoConstraints = false
         background.addSubview(row)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 12),
-            row.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -9),
+            row.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -8),
             row.centerYAnchor.constraint(equalTo: background.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 17),
-            cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 47),
-            save.widthAnchor.constraint(greaterThanOrEqualToConstant: 47),
-            copy.widthAnchor.constraint(greaterThanOrEqualToConstant: 47)
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            auto.heightAnchor.constraint(equalToConstant: 28),
+            auto.widthAnchor.constraint(greaterThanOrEqualToConstant: 66),
+            edit.heightAnchor.constraint(equalToConstant: 28),
+            edit.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            save.heightAnchor.constraint(equalToConstant: 28),
+            save.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            cancel.heightAnchor.constraint(equalToConstant: 28),
+            cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 42),
+            copy.heightAnchor.constraint(equalToConstant: 28),
+            copy.widthAnchor.constraint(greaterThanOrEqualToConstant: 52)
         ])
     }
 
@@ -276,10 +371,11 @@ final class ScrollingCapture: NSObject {
     func previewViews(image: CGImage) -> (controls: NSView, thumbnail: NSView)? {
         status.stringValue = "已拼接 +420 px"
         auto.title = "停止滚动"
+        auto.activeHighlight = true
         copy.isEnabled = true
         save.isEnabled = true
         edit.isEnabled = true
-        thumbnail.image = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
+        previewCard.imageView.image = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
         guard let controls = panel.contentView, let thumbnail = previewPanel.contentView else { return nil }
         panel.contentView = nil
         previewPanel.contentView = nil
@@ -301,10 +397,15 @@ final class ScrollingCapture: NSObject {
         autoEnabled = true
         stationarySamples = 0
         auto.title = "停止滚动"
+        auto.activeHighlight = true
         advancePage()
     }
 
-    private func stopAuto() { autoEnabled = false; auto.title = "自动滚动" }
+    private func stopAuto() {
+        autoEnabled = false
+        auto.title = "自动滚动"
+        auto.activeHighlight = false
+    }
 
     private func advancePage() {
         let pixels = Int32(min(120, region.height / 4))
@@ -316,7 +417,7 @@ final class ScrollingCapture: NSObject {
 
     private func updateThumbnail() async {
         guard let image = await assembly.thumbnail(), !ended else { return }
-        thumbnail.image = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
+        previewCard.imageView.image = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
     }
 
     private func export(save: Bool, edit: Bool = false) {

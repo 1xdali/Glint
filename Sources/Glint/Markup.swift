@@ -25,11 +25,11 @@ enum MarkTool: String, CaseIterable {
         case .ellipse: return "circle"
         case .line: return "line.diagonal"
         case .arrow: return "arrow.up.right"
-        case .pen: return "signature"
-        case .text: return "textformat"
+        case .pen: return "pencil.tip"
+        case .text: return "t.square"
         case .number: return "number.circle"
-        case .mosaic: return "checkerboard.rectangle"
-        case .cover: return "square.inset.filled"
+        case .mosaic: return "squareshape.split.3x3"
+        case .cover: return "rectangle.inset.filled"
         case .highlight: return "highlighter"
         }
     }

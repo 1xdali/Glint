@@ -67,6 +67,7 @@ enum Preview {
 
         let result = OCRWindow(text: "秋日展览 · 展品资料\n\nNORTH STUDIO\nOctober 24 — December 02")
         try save(result.content, appearance: .aqua, to: directory.appendingPathComponent("ocr-result.png"), background: true)
+        try save(result.content, appearance: .darkAqua, to: directory.appendingPathComponent("ocr-result-dark.png"), background: true)
         let file = directory.appendingPathComponent("synthetic-recording.mp4")
         try? FileManager.default.removeItem(at: file)
         try await syntheticMovie(file)
@@ -82,23 +83,24 @@ enum Preview {
         }
         try icon(at: directory.appendingPathComponent("icon.png"))
         try iconComparison(to: directory)
+        try menuBarIconPreview(to: directory.appendingPathComponent("menubar-icon.png"))
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let suffix = appearance == .aqua ? "light" : "dark"
-            let bar = RecordingBar(size: CGSize(width: 282, height: 44))
+            let bar = RecordingBar(size: CGSize(width: 282, height: 42))
             bar.timer.stringValue = "00:12"
             try save(bar, appearance: appearance, to: directory.appendingPathComponent("record-live-\(suffix).png"),
-                     background: true)
+                     background: false)
             session.activate(.scroll)
             let selection = CGRect(x: 175, y: 84, width: 638, height: 429)
             session.selection = selection
             overlay.refresh()
             overlay.shelf.isHidden = true
-            let barRect = CGRect(x: 378, y: 526, width: 435, height: 46)
+            let barRect = CGRect(x: 351, y: 526, width: 462, height: 46)
             let scroll = ScrollingCapture(frame: CGRect(origin: .zero, size: barRect.size), placement: barRect,
                                           region: selection, visible: screen) { _ in }
             if let views = scroll.previewViews(image: backdrop) {
                 views.controls.frame = barRect
-                views.thumbnail.frame = CGRect(x: 826, y: 86, width: 180, height: 250)
+                views.thumbnail.frame = CGRect(x: 826, y: 86, width: 172, height: 224)
                 overlay.addSubview(views.controls)
                 overlay.addSubview(views.thumbnail)
                 try save(overlay, appearance: appearance,
@@ -211,6 +213,37 @@ enum Preview {
             NSGraphicsContext.restoreGraphicsState()
             try rep.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("icon-\(side).png"))
         }
+    }
+
+    private static func menuBarIconPreview(to url: URL) throws {
+        let size = CGSize(width: 360, height: 84)
+        let image = NSImage(size: size, flipped: true) { _ in
+            // Dark macOS menu bar strip on left
+            NSColor(srgbRed: 0.11, green: 0.12, blue: 0.15, alpha: 1).setFill()
+            CGRect(x: 0, y: 0, width: 180, height: 84).fill()
+            // Light macOS menu bar strip on right
+            NSColor(srgbRed: 0.93, green: 0.94, blue: 0.96, alpha: 1).setFill()
+            CGRect(x: 180, y: 0, width: 180, height: 84).fill()
+
+            let whiteGlyph = glintGlyph(size: 36, color: .white)
+            whiteGlyph.isTemplate = false
+            whiteGlyph.draw(in: CGRect(x: 42, y: 24, width: 36, height: 36))
+            let whiteSmall = glintGlyph(size: 18, color: .white)
+            whiteSmall.isTemplate = false
+            whiteSmall.draw(in: CGRect(x: 112, y: 33, width: 18, height: 18))
+
+            let blackGlyph = glintGlyph(size: 36, color: .black)
+            blackGlyph.isTemplate = false
+            blackGlyph.draw(in: CGRect(x: 222, y: 24, width: 36, height: 36))
+            let blackSmall = glintGlyph(size: 18, color: .black)
+            blackSmall.isTemplate = false
+            blackSmall.draw(in: CGRect(x: 292, y: 33, width: 18, height: 18))
+            return true
+        }
+        var rect = CGRect(origin: .zero, size: size)
+        guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let data = CaptureRenderer.png(cg) else { throw CaptureError.output }
+        try data.write(to: url)
     }
 
     private static func save(_ view: NSView, appearance: NSAppearance.Name, to url: URL,

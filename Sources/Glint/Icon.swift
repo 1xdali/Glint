@@ -1,135 +1,248 @@
 import AppKit
 
 enum GlintIcon: CaseIterable {
-    case facet, aperture, brackets
+    case monitor, prism, viewfinder
 
-    static let selected = GlintIcon.facet
+    static let selected = GlintIcon.monitor
 
     var name: String {
         switch self {
-        case .facet: return "切光"
-        case .aperture: return "弧面"
-        case .brackets: return "取景角"
+        case .monitor: return "Glint 视窗"
+        case .prism: return "光学棱镜"
+        case .viewfinder: return "取景框"
         }
     }
 
     func image(size: CGFloat) -> NSImage {
         NSImage(size: CGSize(width: size, height: size), flipped: false) { frame in
-            let context = NSGraphicsContext.current?.cgContext
-            context?.saveGState()
-            context?.scaleBy(x: frame.width / 1024, y: frame.height / 1024)
-            let tile = CGRect(x: 91, y: 91, width: 842, height: 842)
-            let plate = rounded(tile, 192)
-            let colors: [NSColor]
-            switch self {
-            case .facet: colors = [rgb(0x101b36), rgb(0x192e54), rgb(0x30486e)]
-            case .aperture: colors = [rgb(0x102c32), rgb(0x165453), rgb(0x2b726a)]
-            case .brackets: colors = [rgb(0x221b31), rgb(0x3f3159), rgb(0x595373)]
-            }
-            NSGradient(colors: colors)?.draw(in: plate, angle: 71)
-            let edge = rounded(tile.insetBy(dx: 2.5, dy: 2.5), 189.5)
-            NSColor.white.withAlphaComponent(0.19).setStroke()
-            edge.lineWidth = 5
-            edge.stroke()
-
-            context?.saveGState()
-            plate.addClip()
-            NSGradient(starting: colors[2].withAlphaComponent(0.45), ending: colors[2].withAlphaComponent(0))?
-                .draw(in: plate, relativeCenterPosition: CGPoint(x: 0.37, y: -0.30))
-            context?.restoreGState()
-
-            let shape = self.silhouette()
-            context?.saveGState()
-            context?.setShadow(offset: CGSize(width: 10, height: -33), blur: 37, color: NSColor.black.withAlphaComponent(0.45).cgColor)
-            colors[0].setFill()
-            shape.fill()
-            context?.restoreGState()
-
-            switch self {
-            case .facet: drawFacet(shape, in: context)
-            case .aperture:
-                NSGradient(colors: [rgb(0x188e88), rgb(0x73dfc9), rgb(0xe2fff2)])?.draw(in: shape, angle: 55)
-                rgb(0xc2fff0).withAlphaComponent(0.75).setStroke()
-                shape.lineWidth = 7
-                shape.stroke()
-            case .brackets:
-                NSGradient(colors: [rgb(0x767ac4), rgb(0xc4b3fa), rgb(0xf3eeff)])?.draw(in: shape, angle: 72)
-                NSColor.white.withAlphaComponent(0.43).setStroke()
-                shape.lineWidth = 7
-                shape.stroke()
-            }
-            context?.restoreGState()
-            return true
-        }
-    }
-
-    func template(size: CGFloat, color: NSColor) -> NSImage {
-        NSImage(size: CGSize(width: size, height: size), flipped: false) { frame in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.saveGState()
-            context.scaleBy(x: frame.width / 666, y: frame.height / 666)
-            context.translateBy(x: -179, y: -179)
-            color.setFill()
-            self.silhouette().fill()
+            context.scaleBy(x: frame.width / 1024, y: frame.height / 1024)
+
+            let tile = CGRect(x: 91, y: 91, width: 842, height: 842)
+            let plate = rounded(tile, 192)
+
+            // Subtle outer drop shadow for preview clarity
+            let colors: [NSColor]
+            switch self {
+            case .monitor:
+                colors = [rgb(0x0A1328), rgb(0x132752), rgb(0x1D448A)]
+            case .prism:
+                colors = [rgb(0x0D1B2A), rgb(0x163854), rgb(0x1F5E78)]
+            case .viewfinder:
+                colors = [rgb(0x141326), rgb(0x272452), rgb(0x3C3B7E)]
+            }
+
+            // Base gradient plate
+            NSGradient(colors: colors)?.draw(in: plate, angle: 62)
+
+            // Atmospheric optical blooms clipped to plate
+            context.saveGState()
+            plate.addClip()
+            NSGradient(starting: rgb(0x4DA3FF).withAlphaComponent(0.42),
+                       ending: rgb(0x4DA3FF).withAlphaComponent(0))?
+                .draw(in: plate, relativeCenterPosition: CGPoint(x: 0.42, y: 0.48))
+            NSGradient(starting: rgb(0x6CE5FF).withAlphaComponent(0.24),
+                       ending: rgb(0x6CE5FF).withAlphaComponent(0))?
+                .draw(in: plate, relativeCenterPosition: CGPoint(x: -0.35, y: -0.45))
+
+            // Subtle top glass sheen
+            let sheen = NSBezierPath(ovalIn: CGRect(x: 110, y: 690, width: 804, height: 340))
+            NSGradient(starting: NSColor.white.withAlphaComponent(0.14),
+                       ending: NSColor.white.withAlphaComponent(0))?
+                .draw(in: sheen, angle: -90)
+            context.restoreGState()
+
+            // Crisp macOS specular rim
+            let edge = rounded(tile.insetBy(dx: 3, dy: 3), 189)
+            NSGradient(starting: NSColor.white.withAlphaComponent(0.32),
+                       ending: NSColor.white.withAlphaComponent(0.08))?
+                .draw(in: edge.stroked(width: 6), angle: -90)
+
+            switch self {
+            case .monitor:
+                drawMonitorHero(in: context)
+            case .prism:
+                drawPrismHero(in: context)
+            case .viewfinder:
+                drawViewfinderHero(in: context)
+            }
+
             context.restoreGState()
             return true
         }
     }
 
-    private func silhouette() -> NSBezierPath {
-        switch self {
-        case .facet:
-            return polygon([(229, 451), (484, 746), (773, 746), (795, 719), (550, 434),
-                            (455, 434), (516, 506), (421, 506), (364, 436),
-                            (548, 436), (475, 347), (259, 347), (229, 378)])
-        case .aperture:
-            let lens = NSBezierPath()
-            lens.move(to: CGPoint(x: 246, y: 348))
-            lens.curve(to: CGPoint(x: 755, y: 716), controlPoint1: CGPoint(x: 293, y: 707),
-                       controlPoint2: CGPoint(x: 463, y: 772))
-            lens.curve(to: CGPoint(x: 431, y: 298), controlPoint1: CGPoint(x: 769, y: 477),
-                       controlPoint2: CGPoint(x: 595, y: 344))
-            lens.curve(to: CGPoint(x: 380, y: 500), controlPoint1: CGPoint(x: 342, y: 384),
-                       controlPoint2: CGPoint(x: 348, y: 460))
-            lens.curve(to: CGPoint(x: 246, y: 348), controlPoint1: CGPoint(x: 327, y: 473),
-                       controlPoint2: CGPoint(x: 280, y: 401))
-            lens.close()
-            return lens
-        case .brackets:
-            let first = polygon([(230, 545), (230, 716), (283, 772), (604, 772), (511, 670), (343, 670), (343, 545)])
-            first.append(polygon([(796, 480), (796, 308), (744, 252), (422, 252), (516, 354), (684, 354), (684, 480)]))
-            return first
+    /// Exact crisp G-monitor template glyph for the macOS menu bar (renders white on dark, black on light).
+    func template(size: CGFloat, color: NSColor) -> NSImage {
+        let image = NSImage(size: CGSize(width: size, height: size), flipped: false) { frame in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.saveGState()
+            context.scaleBy(x: frame.width / 100, y: frame.height / 100)
+            let (gPath, standPath) = Self.menuBarPaths()
+            color.setStroke()
+            gPath.lineWidth = 10.6
+            gPath.lineCapStyle = .round
+            gPath.lineJoinStyle = .round
+            gPath.stroke()
+
+            standPath.lineWidth = 10.6
+            standPath.lineCapStyle = .round
+            standPath.stroke()
+            context.restoreGState()
+            return true
         }
+        image.isTemplate = true
+        return image
     }
 
-    private func drawFacet(_ shape: NSBezierPath, in context: CGContext?) {
-        NSGradient(colors: [rgb(0x2054a5), rgb(0x54b3e8), rgb(0xc2f6ff)])?.draw(in: shape, angle: 60)
-        context?.saveGState()
-        shape.addClip()
-        let side = polygon([(228, 418), (262, 363), (500, 363), (569, 434), (491, 434), (733, 718),
-                            (799, 730), (799, 698), (533, 328), (223, 328)])
-        NSGradient(starting: rgb(0x184485), ending: rgb(0x3e90e1))?.draw(in: side, angle: 76)
-        let face = polygon([(228, 471), (484, 746), (772, 746), (707, 664), (525, 664), (361, 478)])
-        NSGradient(starting: rgb(0x4c99d2).withAlphaComponent(0.08),
-                   ending: rgb(0xcff9ff).withAlphaComponent(0.79))?.draw(in: face, angle: 54)
-        context?.restoreGState()
-        let rim = NSBezierPath()
-        rim.move(to: CGPoint(x: 238, y: 450))
-        rim.line(to: CGPoint(x: 486, y: 741))
-        rim.line(to: CGPoint(x: 761, y: 741))
-        rgb(0xe0faff).withAlphaComponent(0.91).setStroke()
-        rim.lineWidth = 8
-        rim.lineJoinStyle = .round
-        rim.lineCapStyle = .round
-        rim.stroke()
+    /// Vector geometry matching the user's G-monitor menu bar mark in a 100×100 coordinate space (AppKit bottom-up).
+    private static func menuBarPaths() -> (NSBezierPath, NSBezierPath) {
+        let left: CGFloat = 14.5
+        let right: CGFloat = 85.5
+        let bottom: CGFloat = 29.0
+        let top: CGFloat = 84.5
+        let r: CGFloat = 14.5
+        let midY: CGFloat = 54.5
+        let barStartX: CGFloat = 50.5
+
+        let g = NSBezierPath()
+        // Start just below the top-right curve (the open G gap)
+        g.move(to: CGPoint(x: right, y: top - r - 2.5))
+        // Top-right corner
+        g.appendArc(withCenter: CGPoint(x: right - r, y: top - r), radius: r, startAngle: 0, endAngle: 90)
+        // Top edge to top-left corner
+        g.appendArc(withCenter: CGPoint(x: left + r, y: top - r), radius: r, startAngle: 90, endAngle: 180)
+        // Left edge to bottom-left corner
+        g.appendArc(withCenter: CGPoint(x: left + r, y: bottom + r), radius: r, startAngle: 180, endAngle: 270)
+        // Bottom edge to bottom-right corner
+        g.appendArc(withCenter: CGPoint(x: right - r, y: bottom + r), radius: r, startAngle: 270, endAngle: 360)
+        // Right edge up to crossbar, then inward
+        g.line(to: CGPoint(x: right, y: midY))
+        g.line(to: CGPoint(x: barStartX, y: midY))
+
+        let stand = NSBezierPath()
+        stand.move(to: CGPoint(x: 36.5, y: 12.5))
+        stand.line(to: CGPoint(x: 63.5, y: 12.5))
+        return (g, stand)
+    }
+
+    private func drawMonitorHero(in context: CGContext) {
+        // Scale the 100×100 G-monitor geometry into the 1024×1024 icon plate
+        let transform = NSAffineTransform()
+        transform.translateX(by: 172, yBy: 184)
+        transform.scale(by: 6.80)
+
+        let (gBase, standBase) = Self.menuBarPaths()
+        gBase.transform(using: transform as AffineTransform)
+        standBase.transform(using: transform as AffineTransform)
+
+        let strokeWidth: CGFloat = 70
+        let gStroked = gBase.stroked(width: strokeWidth)
+        let standStroked = standBase.stroked(width: strokeWidth)
+
+        // Ambient soft dark backdrop shadow behind the G emblem
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -24), blur: 42,
+                          color: NSColor.black.withAlphaComponent(0.50).cgColor)
+        rgb(0x091530).setFill()
+        gStroked.fill()
+        standStroked.fill()
+        context.restoreGState()
+
+        // Luminous silky pearlescent white-to-ice-blue gradient on the G frame
+        NSGradient(colors: [rgb(0xC2E0FF), rgb(0xEAF4FF), rgb(0xFFFFFF)])?
+            .draw(in: gStroked, angle: 82)
+
+        // Vibrant sky-cyan monitor stand pill underneath
+        NSGradient(colors: [rgb(0x3B9EFF), rgb(0x7CC8FF), rgb(0xC8F0FF)])?
+            .draw(in: standStroked, angle: 78)
+
+        // Signature "Glint" four-point optical catchlight poised cleanly at the top-right shoulder
+        let sparkleCenter = CGPoint(x: 778, y: 754)
+        let sparkle = fourPointStar(center: sparkleCenter, outer: 48, inner: 13)
+        context.saveGState()
+        context.setShadow(offset: .zero, blur: 22, color: rgb(0x7CE6FF).withAlphaComponent(0.95).cgColor)
+        NSGradient(colors: [rgb(0x9BE8FF), rgb(0xFFFFFF)])?.draw(in: sparkle, angle: 45)
+        context.restoreGState()
+    }
+
+    private func drawPrismHero(in context: CGContext) {
+        let frameRect = CGRect(x: 274, y: 294, width: 476, height: 436)
+        let outer = rounded(frameRect, 92)
+        let inner = rounded(frameRect.insetBy(dx: 72, dy: 72), 46)
+        outer.append(inner.reversed)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -20), blur: 36, color: NSColor.black.withAlphaComponent(0.45).cgColor)
+        rgb(0x0B2030).setFill()
+        outer.fill()
+        context.restoreGState()
+        NSGradient(colors: [rgb(0x74DFD5), rgb(0xD8FFF9), rgb(0xFFFFFF)])?.draw(in: outer, angle: 65)
+        let star = fourPointStar(center: CGPoint(x: 512, y: 512), outer: 112, inner: 30)
+        NSGradient(colors: [rgb(0x4FD6FF), rgb(0xFFFFFF)])?.draw(in: star, angle: 45)
+    }
+
+    private func drawViewfinderHero(in context: CGContext) {
+        let len: CGFloat = 138
+        let inset: CGFloat = 278
+        let corners: [(CGPoint, CGPoint, CGPoint)] = [
+            (CGPoint(x: inset, y: 1024 - inset - len), CGPoint(x: inset, y: 1024 - inset), CGPoint(x: inset + len, y: 1024 - inset)),
+            (CGPoint(x: 1024 - inset - len, y: 1024 - inset), CGPoint(x: 1024 - inset, y: 1024 - inset), CGPoint(x: 1024 - inset, y: 1024 - inset - len)),
+            (CGPoint(x: inset, y: inset + len), CGPoint(x: inset, y: inset), CGPoint(x: inset + len, y: inset)),
+            (CGPoint(x: 1024 - inset - len, y: inset), CGPoint(x: 1024 - inset, y: inset), CGPoint(x: 1024 - inset, y: inset + len))
+        ]
+        let path = NSBezierPath()
+        for (a, b, c) in corners {
+            path.move(to: a)
+            path.line(to: b)
+            path.line(to: c)
+        }
+        let stroked = path.stroked(width: 64)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -18), blur: 32, color: NSColor.black.withAlphaComponent(0.45).cgColor)
+        rgb(0x121024).setFill()
+        stroked.fill()
+        context.restoreGState()
+        NSGradient(colors: [rgb(0xA4B4FF), rgb(0xE8EEFF), rgb(0xFFFFFF)])?.draw(in: stroked, angle: 72)
+        let dot = NSBezierPath(ovalIn: CGRect(x: 456, y: 456, width: 112, height: 112))
+        NSGradient(colors: [rgb(0x52A8FF), rgb(0xC2F0FF)])?.draw(in: dot, angle: 60)
     }
 }
 
-private func polygon(_ points: [(CGFloat, CGFloat)]) -> NSBezierPath {
+private extension NSBezierPath {
+    func stroked(width: CGFloat) -> NSBezierPath {
+        let cgPath = cgPathCopy()
+        let outlined = cgPath.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 4)
+        return NSBezierPath(cgPath: outlined)
+    }
+
+    func cgPathCopy() -> CGPath {
+        let path = CGMutablePath()
+        var points = [CGPoint](repeating: .zero, count: 3)
+        for i in 0..<elementCount {
+            switch element(at: i, associatedPoints: &points) {
+            case .moveTo: path.move(to: points[0])
+            case .lineTo: path.addLine(to: points[0])
+            case .curveTo, .cubicCurveTo: path.addCurve(to: points[2], control1: points[0], control2: points[1])
+            case .quadraticCurveTo: path.addQuadCurve(to: points[1], control: points[0])
+            case .closePath: path.closeSubpath()
+            @unknown default: break
+            }
+        }
+        return path
+    }
+}
+
+private func fourPointStar(center: CGPoint, outer: CGFloat, inner: CGFloat) -> NSBezierPath {
     let path = NSBezierPath()
-    guard let first = points.first else { return path }
-    path.move(to: CGPoint(x: first.0, y: first.1))
-    for (x, y) in points.dropFirst() { path.line(to: CGPoint(x: x, y: y)) }
+    let offsets: [(CGFloat, CGFloat)] = [
+        (0, outer), (inner, inner), (outer, 0), (inner, -inner),
+        (0, -outer), (-inner, -inner), (-outer, 0), (-inner, inner)
+    ]
+    for (i, (dx, dy)) in offsets.enumerated() {
+        let p = CGPoint(x: center.x + dx, y: center.y + dy)
+        if i == 0 { path.move(to: p) } else { path.line(to: p) }
+    }
     path.close()
     return path
 }

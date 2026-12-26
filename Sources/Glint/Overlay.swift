@@ -146,19 +146,28 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func drawSelection(_ rect: CGRect, in context: CGContext) {
-        context.setStrokeColor(frameBlue.cgColor)
-        context.setLineWidth(1.35)
+        context.saveGState()
+        context.setStrokeColor(NSColor.black.withAlphaComponent(0.32).cgColor)
+        context.setLineWidth(2.6)
         context.stroke(rect.insetBy(dx: 0.7, dy: 0.7))
+        context.setStrokeColor(frameBlue.cgColor)
+        context.setLineWidth(1.5)
+        context.stroke(rect.insetBy(dx: 0.7, dy: 0.7))
+        context.restoreGState()
         guard (session.editing || (session.mode != .window && session.mode != .display)), session.validSelection != nil,
               session.gesture == nil else { return }
         for handle in BoxHandle.allCases {
             let center = handle.point(in: rect)
-            let grip = CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)
-            glintBlue.setFill()
+            let grip = CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)
+            context.saveGState()
+            context.setShadow(offset: CGSize(width: 0, height: 1), blur: 3,
+                              color: NSColor.black.withAlphaComponent(0.32).cgColor)
+            NSColor.white.setFill()
             let path = NSBezierPath(ovalIn: grip)
             path.fill()
-            NSColor.white.setStroke()
-            path.lineWidth = 1
+            context.restoreGState()
+            frameBlue.setStroke()
+            path.lineWidth = 1.5
             path.stroke()
         }
     }
@@ -169,30 +178,44 @@ final class OverlayView: NSView, NSTextFieldDelegate {
                             width: rect.width * scale, height: rect.height * scale).integral
         let text = "\(Int(pixels.width)) × \(Int(pixels.height))"
         let attrs: [NSAttributedString.Key: Any] = [
-            .foregroundColor: NSColor.white,
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            .foregroundColor: NSColor.white.withAlphaComponent(0.95),
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         ]
         let textSize = (text as NSString).size(withAttributes: attrs)
         let visible = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
-        let width = textSize.width + 16
+        let width = textSize.width + 18
         let x = max(visible.minX + 12, min(local.minX, visible.maxX - width - 12))
-        let y = local.minY - 29 >= visible.minY + 10 ? local.minY - 29 : max(visible.minY + 10, local.minY + 8)
-        NSColor(srgbRed: 0.10, green: 0.12, blue: 0.17, alpha: 0.93).setFill()
-        rounded(CGRect(x: x, y: y, width: width, height: 22), 6).fill()
-        (text as NSString).draw(at: CGPoint(x: x + 8, y: y + (22 - textSize.height) / 2), withAttributes: attrs)
+        let y = local.minY - 32 >= visible.minY + 10 ? local.minY - 32 : max(visible.minY + 10, local.minY + 10)
+        let pill = CGRect(x: x, y: y, width: width, height: 24)
+        let shape = rounded(pill, 7)
+        NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.88).setFill()
+        shape.fill()
+        NSColor.white.withAlphaComponent(0.14).setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+        (text as NSString).draw(at: CGPoint(x: x + 9, y: y + (24 - textSize.height) / 2), withAttributes: attrs)
     }
 
     private func drawHint() {
-        let text = session.hintOverride ?? (session.mode.hint + "   ·   Esc 取消")
+        let text = session.hintOverride ?? (session.mode.hint + "  ·  Esc 取消")
         let attrs: [NSAttributedString.Key: Any] = [
-            .foregroundColor: NSColor.white.withAlphaComponent(0.90),
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium)
+            .foregroundColor: NSColor.white.withAlphaComponent(0.92),
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium)
         ]
         let size = (text as NSString).size(withAttributes: attrs)
+        let pillWidth = size.width + 22
+        let pillHeight: CGFloat = 24
         let bar = session.editing ? markup.frame : shelf.frame
-        let x = max(8, min(bar.midX - size.width / 2, bounds.width - size.width - 8))
-        let y = bar.minY > 31 ? bar.minY - 22 : bar.maxY + 6
-        (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+        let x = max(8, min(bar.midX - pillWidth / 2, bounds.width - pillWidth - 8))
+        let y = bar.minY > 36 ? bar.minY - 32 : bar.maxY + 8
+        let pill = CGRect(x: x, y: y, width: pillWidth, height: pillHeight)
+        let shape = rounded(pill, 12)
+        NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.78).setFill()
+        shape.fill()
+        NSColor.white.withAlphaComponent(0.12).setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+        (text as NSString).draw(at: CGPoint(x: x + 11, y: y + (pillHeight - size.height) / 2), withAttributes: attrs)
     }
 
     override func updateTrackingAreas() {
