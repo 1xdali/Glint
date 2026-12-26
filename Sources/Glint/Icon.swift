@@ -14,7 +14,14 @@ enum GlintIcon: CaseIterable {
     }
 
     func image(size: CGFloat) -> NSImage {
-        NSImage(size: CGSize(width: size, height: size), flipped: false) { frame in
+        if self == .monitor, let studio = Self.studioMasterImage() {
+            return NSImage(size: CGSize(width: size, height: size), flipped: false) { frame in
+                NSGraphicsContext.current?.imageInterpolation = .high
+                studio.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1)
+                return true
+            }
+        }
+        return NSImage(size: CGSize(width: size, height: size), flipped: false) { frame in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.saveGState()
             context.scaleBy(x: frame.width / 1024, y: frame.height / 1024)
@@ -94,6 +101,15 @@ enum GlintIcon: CaseIterable {
         }
         image.isTemplate = true
         return image
+    }
+
+    private static func studioMasterImage() -> NSImage? {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+           let image = NSImage(contentsOf: url) { return image }
+        let local = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("Resources/AppIcon.png")
+        if let image = NSImage(contentsOf: local) { return image }
+        return nil
     }
 
     /// Vector geometry matching the user's G-monitor menu bar mark in a 100×100 coordinate space (AppKit bottom-up).
