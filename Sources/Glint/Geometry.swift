@@ -17,71 +17,52 @@ enum BoxHandle: CaseIterable {
         }
     }
 
-    func resize(_ rect: CGRect, by delta: CGPoint, within bounds: CGRect) -> CGRect {
+    func resize(_ rect: CGRect, by d: CGPoint, within b: CGRect) -> CGRect {
         var x0 = rect.minX, y0 = rect.minY, x1 = rect.maxX, y1 = rect.maxY
-        let minimum: CGFloat = 4
         switch self {
-        case .nw, .w, .sw: x0 = max(bounds.minX, min(x1 - minimum, x0 + delta.x))
-        case .ne, .e, .se: x1 = min(bounds.maxX, max(x0 + minimum, x1 + delta.x))
+        case .nw, .w, .sw: x0 = max(b.minX, min(x1 - 4, x0 + d.x))
+        case .ne, .e, .se: x1 = min(b.maxX, max(x0 + 4, x1 + d.x))
         default: break
         }
         switch self {
-        case .nw, .n, .ne: y0 = max(bounds.minY, min(y1 - minimum, y0 + delta.y))
-        case .sw, .s, .se: y1 = min(bounds.maxY, max(y0 + minimum, y1 + delta.y))
+        case .nw, .n, .ne: y0 = max(b.minY, min(y1 - 4, y0 + d.y))
+        case .sw, .s, .se: y1 = min(b.maxY, max(y0 + 4, y1 + d.y))
         default: break
         }
         return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
-    static func hit(_ point: CGPoint, in rect: CGRect) -> Self? {
-        let distances: [(handle: BoxHandle, distance: CGFloat)] = allCases.map { handle in
-            let anchor = handle.point(in: rect)
-            let dx = point.x - anchor.x
-            let dy = point.y - anchor.y
-            return (handle, (dx * dx + dy * dy).squareRoot())
-        }
-        return distances.filter { $0.distance <= 9 }.min { $0.distance < $1.distance }?.handle
+    static func hit(_ p: CGPoint, in r: CGRect) -> Self? {
+        allCases.map { ($0, hypot(p.x - $0.point(in: r).x, p.y - $0.point(in: r).y)) }
+            .filter { $0.1 <= 9 }.min { $0.1 < $1.1 }?.0
     }
 }
 
 func spanning(_ a: CGPoint, _ b: CGPoint) -> CGRect {
-    CGRect(x: min(a.x, b.x), y: min(a.y, b.y),
-           width: abs(a.x - b.x), height: abs(a.y - b.y))
+    CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
 }
 
-func clamp(_ p: CGPoint, to rect: CGRect) -> CGPoint {
-    CGPoint(x: max(rect.minX, min(p.x, rect.maxX)), y: max(rect.minY, min(p.y, rect.maxY)))
+func clamp(_ p: CGPoint, to r: CGRect) -> CGPoint {
+    CGPoint(x: max(r.minX, min(p.x, r.maxX)), y: max(r.minY, min(p.y, r.maxY)))
 }
 
-func moved(_ rect: CGRect, by delta: CGPoint, within bounds: CGRect) -> CGRect {
-    let origin = clamp(CGPoint(x: rect.minX + delta.x, y: rect.minY + delta.y),
-                       to: CGRect(x: bounds.minX, y: bounds.minY,
-                                  width: max(0, bounds.width - rect.width),
-                                  height: max(0, bounds.height - rect.height)))
-    return CGRect(origin: origin, size: rect.size)
+func moved(_ r: CGRect, by d: CGPoint, within b: CGRect) -> CGRect {
+    CGRect(origin: clamp(CGPoint(x: r.minX + d.x, y: r.minY + d.y),
+                         to: CGRect(x: b.minX, y: b.minY, width: max(0, b.width - r.width), height: max(0, b.height - r.height))),
+           size: r.size)
 }
 
 func toolbarFrame(selection: CGRect, visible: CGRect, size: CGSize) -> CGRect {
     let safe = visible.insetBy(dx: 12, dy: 12)
     let x = max(safe.minX, min(selection.maxX - size.width, safe.maxX - size.width))
-    let below = selection.maxY + 10
-    let above = selection.minY - size.height - 10
-    let y: CGFloat
-    if below + size.height <= safe.maxY {
-        y = max(safe.minY, below)
-    } else if above >= safe.minY {
-        y = min(above, safe.maxY - size.height)
-    } else {
-        y = max(safe.minY, safe.maxY - size.height)
-    }
+    let below = selection.maxY + 10, above = selection.minY - size.height - 10
+    let y = below + size.height <= safe.maxY ? max(safe.minY, below)
+        : above >= safe.minY ? min(above, safe.maxY - size.height) : max(safe.minY, safe.maxY - size.height)
     return CGRect(origin: CGPoint(x: x, y: y), size: size)
 }
 
 struct DesktopTransform {
     let top: CGFloat
-
     func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: top - p.y) }
-    func rect(_ r: CGRect) -> CGRect {
-        CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height)
-    }
+    func rect(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height) }
 }

@@ -6,31 +6,18 @@ enum MarkTool: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .rectangle: return "矩形"
-        case .ellipse: return "椭圆"
-        case .line: return "直线"
-        case .arrow: return "箭头"
-        case .pen: return "画笔"
-        case .text: return "文字"
-        case .number: return "序号标签"
-        case .mosaic: return "马赛克"
-        case .cover: return "遮挡"
-        case .highlight: return "高亮"
+        case .rectangle: return "矩形"; case .ellipse: return "椭圆"; case .line: return "直线"
+        case .arrow: return "箭头"; case .pen: return "画笔"; case .text: return "文字"
+        case .number: return "序号标签"; case .mosaic: return "马赛克"; case .cover: return "遮挡"; case .highlight: return "高亮"
         }
     }
 
     var icon: String {
         switch self {
-        case .rectangle: return "square"
-        case .ellipse: return "circle"
-        case .line: return "line.diagonal"
-        case .arrow: return "arrow.up.right"
-        case .pen: return "pencil.tip"
-        case .text: return "t.square"
-        case .number: return "number.circle"
-        case .mosaic: return "squareshape.split.3x3"
-        case .cover: return "rectangle.inset.filled"
-        case .highlight: return "highlighter"
+        case .rectangle: return "square"; case .ellipse: return "circle"; case .line: return "line.diagonal"
+        case .arrow: return "arrow.up.right"; case .pen: return "pencil.tip"; case .text: return "t.square"
+        case .number: return "number.circle"; case .mosaic: return "squareshape.split.3x3"
+        case .cover: return "rectangle.inset.filled"; case .highlight: return "highlighter"
         }
     }
 
@@ -46,25 +33,12 @@ enum MarkTool: String, CaseIterable {
         }
     }
 
-    static func textFontSize(for width: CGFloat) -> CGFloat {
-        width < 2.2 ? 14 : width > 4.5 ? 25 : 19
-    }
-
-    static func highlightStrokeWidth(for width: CGFloat) -> CGFloat {
-        width < 2.2 ? 14 : width > 4.5 ? 28 : 20
-    }
+    static func textFontSize(for w: CGFloat) -> CGFloat { w < 2.2 ? 14 : w > 4.5 ? 25 : 19 }
+    static func highlightStrokeWidth(for w: CGFloat) -> CGFloat { w < 2.2 ? 14 : w > 4.5 ? 28 : 20 }
 }
 
-enum MarkHandle: Equatable {
-    case start, end
-    case nw, ne, sw, se
-}
-
-enum TextStyle: Int, CaseIterable {
-    case plain = 0
-    case filled = 1
-    case outlined = 2
-}
+enum MarkHandle: Equatable { case start, end, nw, ne, sw, se }
+enum TextStyle: Int, CaseIterable { case plain = 0, filled = 1, outlined = 2 }
 
 struct Mark {
     let tool: MarkTool
@@ -82,322 +56,198 @@ struct Mark {
             return CGRect(x: first.x - d / 2, y: first.y - d / 2, width: d, height: d)
         case .text:
             let font = NSFont.systemFont(ofSize: MarkTool.textFontSize(for: width), weight: .semibold)
-            let rect = (label as NSString).boundingRect(
-                with: CGSize(width: 1200, height: 1200),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: font]
-            )
-            return CGRect(x: first.x - 4, y: first.y - 2,
-                          width: max(28, ceil(rect.width) + 10),
-                          height: max(22, ceil(rect.height) + 6))
+            let r = (label as NSString).boundingRect(with: CGSize(width: 1200, height: 1200),
+                                                     options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+            return CGRect(x: first.x - 4, y: first.y - 2, width: max(28, ceil(r.width) + 10), height: max(22, ceil(r.height) + 6))
         default:
-            var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
-            for p in points.dropFirst() {
-                minX = min(minX, p.x); maxX = max(maxX, p.x)
-                minY = min(minY, p.y); maxY = max(maxY, p.y)
-            }
-            let pad: CGFloat = tool == .highlight ? MarkTool.highlightStrokeWidth(for: width) / 2 : max(6, width * 2)
-            return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY).insetBy(dx: -pad, dy: -pad)
+            var x0 = first.x, x1 = first.x, y0 = first.y, y1 = first.y
+            for p in points.dropFirst() { x0 = min(x0, p.x); x1 = max(x1, p.x); y0 = min(y0, p.y); y1 = max(y1, p.y) }
+            let pad = tool == .highlight ? MarkTool.highlightStrokeWidth(for: width) / 2 : max(6, width * 2)
+            return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).insetBy(dx: -pad, dy: -pad)
         }
     }
 
-    /// Interactive resize/reshape handles for the selected annotation.
     var handles: [(MarkHandle, CGPoint)] {
-        guard let first = points.first, let last = points.last else { return [] }
+        guard let a = points.first, let b = points.last else { return [] }
         switch tool {
-        case .line, .arrow:
-            return [(.start, first), (.end, last)]
+        case .line, .arrow: return [(.start, a), (.end, b)]
         case .rectangle, .ellipse, .mosaic, .cover:
-            let r = spanning(first, last)
-            return [
-                (.nw, CGPoint(x: r.minX, y: r.minY)),
-                (.ne, CGPoint(x: r.maxX, y: r.minY)),
-                (.sw, CGPoint(x: r.minX, y: r.maxY)),
-                (.se, CGPoint(x: r.maxX, y: r.maxY))
-            ]
-        case .pen, .highlight, .text, .number:
-            return []
+            let r = spanning(a, b)
+            return [(.nw, CGPoint(x: r.minX, y: r.minY)), (.ne, CGPoint(x: r.maxX, y: r.minY)),
+                    (.sw, CGPoint(x: r.minX, y: r.maxY)), (.se, CGPoint(x: r.maxX, y: r.maxY))]
+        default: return []
         }
     }
 
-    func hitHandle(_ point: CGPoint) -> MarkHandle? {
-        for (handle, pos) in handles where hypot(point.x - pos.x, point.y - pos.y) <= 9 {
-            return handle
-        }
-        return nil
+    func hitHandle(_ p: CGPoint) -> MarkHandle? {
+        handles.first { hypot(p.x - $0.1.x, p.y - $0.1.y) <= 9 }?.0
     }
 
     func resized(handle: MarkHandle, to target: CGPoint, shift: Bool) -> Mark {
-        guard let first = points.first, let last = points.last else { return self }
+        guard let a = points.first, let b = points.last else { return self }
         var copy = self
         switch handle {
-        case .start:
-            let p = shift ? snapAngle(from: last, to: target) : target
-            copy.points = [p, last]
-        case .end:
-            let p = shift ? snapAngle(from: first, to: target) : target
-            copy.points = [first, p]
+        case .start: copy.points = [shift ? snapAngle(from: b, to: target) : target, b]
+        case .end: copy.points = [a, shift ? snapAngle(from: a, to: target) : target]
         case .nw, .ne, .sw, .se:
-            let r = spanning(first, last)
-            let anchor: CGPoint
-            switch handle {
-            case .nw: anchor = CGPoint(x: r.maxX, y: r.maxY)
-            case .ne: anchor = CGPoint(x: r.minX, y: r.maxY)
-            case .sw: anchor = CGPoint(x: r.maxX, y: r.minY)
-            case .se: anchor = CGPoint(x: r.minX, y: r.minY)
-            default: anchor = first
-            }
-            let moving = shift ? snapSquare(from: anchor, to: target) : target
-            copy.points = [anchor, moving]
+            let r = spanning(a, b)
+            let anchor = CGPoint(x: (handle == .nw || handle == .sw) ? r.maxX : r.minX,
+                                 y: (handle == .nw || handle == .ne) ? r.maxY : r.minY)
+            copy.points = [anchor, shift ? snapSquare(from: anchor, to: target) : target]
         }
         return copy
     }
 
-    func hitTest(_ point: CGPoint) -> Bool {
-        guard let start = points.first, let end = points.last else { return false }
+    func hitTest(_ p: CGPoint) -> Bool {
+        guard let a = points.first, let b = points.last else { return false }
         let tol = max(9, width * 2.5)
         switch tool {
-        case .number, .text, .cover, .mosaic:
-            return boundingBox.insetBy(dx: -4, dy: -4).contains(point)
+        case .number, .text, .cover, .mosaic: return boundingBox.insetBy(dx: -4, dy: -4).contains(p)
         case .rectangle:
-            let r = spanning(start, end)
-            return r.insetBy(dx: -tol, dy: -tol).contains(point) && !r.insetBy(dx: tol, dy: tol).contains(point)
+            let r = spanning(a, b)
+            return r.insetBy(dx: -tol, dy: -tol).contains(p) && !r.insetBy(dx: tol, dy: tol).contains(p)
         case .ellipse:
-            let r = spanning(start, end)
-            guard r.width > 2, r.height > 2 else { return false }
-            let dx = (point.x - r.midX) / (r.width / 2)
-            let dy = (point.y - r.midY) / (r.height / 2)
-            let dist = hypot(dx, dy)
-            return abs(dist - 1) <= tol / max(10, min(r.width, r.height) / 2)
-        case .line, .arrow:
-            return distanceToSegment(point, start, end) <= tol
+            let r = spanning(a, b); guard r.width > 2, r.height > 2 else { return false }
+            return abs(hypot((p.x - r.midX) / (r.width / 2), (p.y - r.midY) / (r.height / 2)) - 1) <= tol / max(10, min(r.width, r.height) / 2)
+        case .line, .arrow: return distToSeg(p, a, b) <= tol
         case .pen, .highlight:
-            let hitRadius = tool == .highlight ? MarkTool.highlightStrokeWidth(for: width) * 0.65 : tol
-            guard points.count > 1 else { return hypot(point.x - start.x, point.y - start.y) <= hitRadius }
-            for i in 0..<(points.count - 1) {
-                if distanceToSegment(point, points[i], points[i + 1]) <= hitRadius { return true }
-            }
-            return false
+            let rad = tool == .highlight ? MarkTool.highlightStrokeWidth(for: width) * 0.65 : tol
+            guard points.count > 1 else { return hypot(p.x - a.x, p.y - a.y) <= rad }
+            return (0..<(points.count - 1)).contains { distToSeg(p, points[$0], points[$0 + 1]) <= rad }
         }
     }
 
-    func translated(by delta: CGPoint) -> Mark {
-        var copy = self
-        copy.points = points.map { CGPoint(x: $0.x + delta.x, y: $0.y + delta.y) }
-        return copy
+    func translated(by d: CGPoint) -> Mark {
+        var c = self; c.points = points.map { CGPoint(x: $0.x + d.x, y: $0.y + d.y) }; return c
     }
 
-    func draw(in context: CGContext, sources: [ScreenFrame]) {
-        guard let start = points.first, let end = points.last else { return }
-        let rect = spanning(start, end)
-        context.saveGState()
-        defer { context.restoreGState() }
-        context.setStrokeColor(color.cgColor)
-        context.setFillColor(color.cgColor)
-        context.setLineWidth(width)
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
+    func draw(in ctx: CGContext, sources: [ScreenFrame]) {
+        guard let a = points.first, let b = points.last else { return }
+        let rect = spanning(a, b)
+        ctx.saveGState(); defer { ctx.restoreGState() }
+        ctx.setStrokeColor(color.cgColor); ctx.setFillColor(color.cgColor)
+        ctx.setLineWidth(width); ctx.setLineCap(.round); ctx.setLineJoin(.round)
 
         switch tool {
         case .rectangle:
             let r = min(4, min(rect.width, rect.height) * 0.15)
-            context.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
-            context.strokePath()
-        case .ellipse:
-            context.strokeEllipse(in: rect)
-        case .line:
-            context.move(to: start)
-            context.addLine(to: end)
-            context.strokePath()
-        case .arrow:
-            drawTaperedArrow(from: start, to: end, width: width, color: color, in: context)
-        case .pen:
-            drawSmoothStroke(points: points, width: width, in: context)
-        case .cover:
-            context.fill(rect)
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)); ctx.strokePath()
+        case .ellipse: ctx.strokeEllipse(in: rect)
+        case .line: ctx.move(to: a); ctx.addLine(to: b); ctx.strokePath()
+        case .arrow: drawArrow(from: a, to: b, width: width, color: color, in: ctx)
+        case .pen: drawStroke(points, width: width, in: ctx)
+        case .cover: ctx.fill(rect)
         case .highlight:
-            // Freehand marker stroke with multiply blend (keeps underlying black text razor-sharp)
-            context.setBlendMode(.multiply)
-            context.setAlpha(0.55)
-            drawSmoothStroke(points: points, width: MarkTool.highlightStrokeWidth(for: width), in: context)
+            ctx.setBlendMode(.multiply); ctx.setAlpha(0.55)
+            drawStroke(points, width: MarkTool.highlightStrokeWidth(for: width), in: ctx)
         case .mosaic:
-            drawFastMosaic(in: rect, block: width < 2.2 ? 9 : width > 4.5 ? 22 : 14, sources: sources, context: context)
+            drawFastMosaic(in: rect, block: width < 2.2 ? 9 : width > 4.5 ? 22 : 14, sources: sources, ctx: ctx)
         case .text, .number:
             NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
             defer { NSGraphicsContext.restoreGraphicsState() }
             if tool == .number {
-                let diameter = max(24, 20 + width * 2.8)
-                let circle = CGRect(x: start.x - diameter / 2, y: start.y - diameter / 2,
-                                    width: diameter, height: diameter)
-                context.saveGState()
-                context.setShadow(offset: CGSize(width: 0, height: 2), blur: 5,
-                                  color: NSColor.black.withAlphaComponent(0.32).cgColor)
-                context.fillEllipse(in: circle)
-                context.restoreGState()
-                context.setStrokeColor(NSColor.white.withAlphaComponent(0.92).cgColor)
-                context.setLineWidth(1.8)
-                context.strokeEllipse(in: circle.insetBy(dx: 0.9, dy: 0.9))
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: diameter * 0.52, weight: .bold),
-                    .foregroundColor: NSColor.white
-                ]
-                let size = (label as NSString).size(withAttributes: attrs)
-                (label as NSString).draw(at: CGPoint(x: start.x - size.width / 2, y: start.y - size.height / 2),
-                                         withAttributes: attrs)
+                let d = max(24, 20 + width * 2.8)
+                let c = CGRect(x: a.x - d / 2, y: a.y - d / 2, width: d, height: d)
+                ctx.saveGState()
+                ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 5, color: NSColor.black.withAlphaComponent(0.32).cgColor)
+                ctx.fillEllipse(in: c); ctx.restoreGState()
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.92).cgColor); ctx.setLineWidth(1.8)
+                ctx.strokeEllipse(in: c.insetBy(dx: 0.9, dy: 0.9))
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: d * 0.52, weight: .bold), .foregroundColor: NSColor.white]
+                let sz = (label as NSString).size(withAttributes: attrs)
+                (label as NSString).draw(at: CGPoint(x: a.x - sz.width / 2, y: a.y - sz.height / 2), withAttributes: attrs)
             } else {
                 let font = NSFont.systemFont(ofSize: MarkTool.textFontSize(for: width), weight: .semibold)
-                let rect = (label as NSString).boundingRect(
-                    with: CGSize(width: 1200, height: 1200),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    attributes: [.font: font]
-                )
+                let contrast: NSColor = color.isLight ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 1) : .white
                 switch textStyle {
                 case .plain:
-                    let shadow = NSShadow()
-                    shadow.shadowOffset = CGSize(width: 0, height: -1)
-                    shadow.shadowBlurRadius = 2.5
-                    shadow.shadowColor = NSColor.black.withAlphaComponent(0.32)
-                    (label as NSString).draw(at: start, withAttributes: [
-                        .font: font, .foregroundColor: color, .shadow: shadow
-                    ])
+                    let sh = NSShadow(); sh.shadowOffset = CGSize(width: 0, height: -1); sh.shadowBlurRadius = 2.5
+                    sh.shadowColor = NSColor.black.withAlphaComponent(0.32)
+                    (label as NSString).draw(at: a, withAttributes: [.font: font, .foregroundColor: color, .shadow: sh])
                 case .filled:
-                    let pill = CGRect(x: start.x - 8, y: start.y - 4,
-                                      width: ceil(rect.width) + 16, height: ceil(rect.height) + 8)
-                    color.setFill()
-                    rounded(pill, 6).fill()
-                    let rgb = color.usingColorSpace(.sRGB)
-                    let lum = rgb.map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent } ?? 0.5
-                    let fg: NSColor = lum > 0.72 ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 1) : .white
-                    (label as NSString).draw(at: start, withAttributes: [.font: font, .foregroundColor: fg])
+                    let r = (label as NSString).boundingRect(with: CGSize(width: 1200, height: 1200),
+                                                             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+                    color.setFill(); rounded(CGRect(x: a.x - 8, y: a.y - 4, width: ceil(r.width) + 16, height: ceil(r.height) + 8), 6).fill()
+                    (label as NSString).draw(at: a, withAttributes: [.font: font, .foregroundColor: contrast])
                 case .outlined:
-                    let rgb = color.usingColorSpace(.sRGB)
-                    let lum = rgb.map { 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent } ?? 0.5
-                    let strokeColor: NSColor = lum > 0.72 ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 0.95) : .white
-                    (label as NSString).draw(at: start, withAttributes: [
-                        .font: font,
-                        .foregroundColor: color,
-                        .strokeColor: strokeColor,
-                        .strokeWidth: -3.2
-                    ])
+                    (label as NSString).draw(at: a, withAttributes: [.font: font, .foregroundColor: color, .strokeColor: contrast, .strokeWidth: -3.2])
                 }
             }
         }
     }
 }
 
-private func drawSmoothStroke(points: [CGPoint], width: CGFloat, in context: CGContext) {
-    guard let start = points.first, let end = points.last else { return }
-    context.setLineWidth(width)
-    context.setLineCap(.round)
-    context.setLineJoin(.round)
-    if points.allSatisfy({ $0 == start }) {
-        context.fillEllipse(in: CGRect(x: start.x - width / 2, y: start.y - width / 2, width: width, height: width))
-    } else if points.count < 3 {
-        context.move(to: start)
-        for p in points.dropFirst() { context.addLine(to: p) }
-        context.strokePath()
-    } else {
-        context.move(to: start)
-        for i in 1..<(points.count - 1) {
-            let mid = CGPoint(x: (points[i].x + points[i + 1].x) / 2,
-                              y: (points[i].y + points[i + 1].y) / 2)
-            context.addQuadCurve(to: mid, control: points[i])
+private func drawStroke(_ pts: [CGPoint], width: CGFloat, in ctx: CGContext) {
+    guard let a = pts.first, let b = pts.last else { return }
+    ctx.setLineWidth(width); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+    if pts.allSatisfy({ $0 == a }) { ctx.fillEllipse(in: CGRect(x: a.x - width / 2, y: a.y - width / 2, width: width, height: width)); return }
+    ctx.move(to: a)
+    if pts.count < 3 { for p in pts.dropFirst() { ctx.addLine(to: p) } }
+    else {
+        for i in 1..<(pts.count - 1) {
+            ctx.addQuadCurve(to: CGPoint(x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2), control: pts[i])
         }
-        context.addLine(to: end)
-        context.strokePath()
+        ctx.addLine(to: b)
     }
+    ctx.strokePath()
 }
 
-/// Crops ONLY the mosaic region from intersecting sources (50x faster than blitting entire 5K screens).
-private func drawFastMosaic(in rect: CGRect, block: CGFloat, sources: [ScreenFrame], context: CGContext) {
+private func drawFastMosaic(in rect: CGRect, block: CGFloat, sources: [ScreenFrame], ctx: CGContext) {
     guard rect.width > 0, rect.height > 0 else { return }
     let w = max(1, Int(rect.width / block)), h = max(1, Int(rect.height / block))
     guard let sample = makeBitmap(width: w, height: h) else { return }
     sample.interpolationQuality = .low
-    for source in sources where source.rect.intersects(rect) {
-        let overlap = rect.intersection(source.rect)
-        guard !overlap.isEmpty else { continue }
-        let s = source.scale
-        let srcCrop = CGRect(
-            x: max(0, floor((overlap.minX - source.rect.minX) * s)),
-            y: max(0, floor((overlap.minY - source.rect.minY) * s)),
-            width: max(1, ceil(overlap.width * s)),
-            height: max(1, ceil(overlap.height * s))
-        )
-        guard let cropped = source.image.cropping(to: srcCrop) else { continue }
-        let dst = CGRect(
-            x: (overlap.minX - rect.minX) / rect.width * CGFloat(w),
-            y: CGFloat(h) - ((overlap.maxY - rect.minY) / rect.height * CGFloat(h)),
-            width: overlap.width / rect.width * CGFloat(w),
-            height: overlap.height / rect.height * CGFloat(h)
-        )
-        sample.draw(cropped, in: dst)
+    for src in sources where src.rect.intersects(rect) {
+        let ov = rect.intersection(src.rect); guard !ov.isEmpty else { continue }
+        let s = src.scale
+        let crop = CGRect(x: max(0, floor((ov.minX - src.rect.minX) * s)), y: max(0, floor((ov.minY - src.rect.minY) * s)),
+                          width: max(1, ceil(ov.width * s)), height: max(1, ceil(ov.height * s)))
+        guard let img = src.image.cropping(to: crop) else { continue }
+        sample.draw(img, in: CGRect(x: (ov.minX - rect.minX) / rect.width * CGFloat(w),
+                                    y: CGFloat(h) - (ov.maxY - rect.minY) / rect.height * CGFloat(h),
+                                    width: ov.width / rect.width * CGFloat(w), height: ov.height / rect.height * CGFloat(h)))
     }
-    guard let image = sample.makeImage() else { return }
-    context.interpolationQuality = .none
-    drawTopDown(image, in: context, rect: rect)
+    guard let img = sample.makeImage() else { return }
+    ctx.interpolationQuality = .none
+    drawTopDown(img, in: ctx, rect: rect)
 }
 
-private func drawTaperedArrow(from start: CGPoint, to end: CGPoint, width: CGFloat,
-                              color: NSColor, in context: CGContext) {
-    let dx = end.x - start.x, dy = end.y - start.y
-    let length = hypot(dx, dy)
-    guard length > 1 else { return }
-    let angle = atan2(dy, dx)
-    let ux = cos(angle), uy = sin(angle)
-    let px = -uy, py = ux
-
-    let headLength = min(length * 0.55, max(13, width * 4.4))
-    let headHalfW = headLength * 0.44
-    let neckHalfW = max(1.1, width * 0.52)
-    let tailHalfW = max(0.7, width * 0.24)
-    let notchBack = headLength * 0.78
-
-    let neck = CGPoint(x: end.x - ux * notchBack, y: end.y - uy * notchBack)
-    let leftWing = CGPoint(x: end.x - ux * headLength + px * headHalfW,
-                           y: end.y - uy * headLength + py * headHalfW)
-    let rightWing = CGPoint(x: end.x - ux * headLength - px * headHalfW,
-                            y: end.y - uy * headLength - py * headHalfW)
-
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: start.x + px * tailHalfW, y: start.y + py * tailHalfW))
-    path.addLine(to: CGPoint(x: neck.x + px * neckHalfW, y: neck.y + py * neckHalfW))
-    path.addLine(to: leftWing)
-    path.addLine(to: end)
-    path.addLine(to: rightWing)
-    path.addLine(to: CGPoint(x: neck.x - px * neckHalfW, y: neck.y - py * neckHalfW))
-    path.addLine(to: CGPoint(x: start.x - px * tailHalfW, y: start.y - py * tailHalfW))
-    path.closeSubpath()
-
-    context.setFillColor(color.cgColor)
-    context.addPath(path)
-    context.fillPath()
+private func drawArrow(from a: CGPoint, to b: CGPoint, width: CGFloat, color: NSColor, in ctx: CGContext) {
+    let dx = b.x - a.x, dy = b.y - a.y, len = hypot(dx, dy); guard len > 1 else { return }
+    let ux = dx / len, uy = dy / len, px = -uy, py = ux
+    let hl = min(len * 0.55, max(13, width * 4.4)), hh = hl * 0.44, nh = max(1.1, width * 0.52), th = max(0.7, width * 0.24)
+    let nk = CGPoint(x: b.x - ux * hl * 0.78, y: b.y - uy * hl * 0.78)
+    let p = CGMutablePath()
+    p.move(to: CGPoint(x: a.x + px * th, y: a.y + py * th))
+    p.addLine(to: CGPoint(x: nk.x + px * nh, y: nk.y + py * nh))
+    p.addLine(to: CGPoint(x: b.x - ux * hl + px * hh, y: b.y - uy * hl + py * hh))
+    p.addLine(to: b)
+    p.addLine(to: CGPoint(x: b.x - ux * hl - px * hh, y: b.y - uy * hl - py * hh))
+    p.addLine(to: CGPoint(x: nk.x - px * nh, y: nk.y - py * nh))
+    p.addLine(to: CGPoint(x: a.x - px * th, y: a.y - py * th))
+    p.closeSubpath()
+    ctx.setFillColor(color.cgColor); ctx.addPath(p); ctx.fillPath()
 }
 
-func snapSquare(from start: CGPoint, to end: CGPoint) -> CGPoint {
-    let dx = end.x - start.x, dy = end.y - start.y
-    let side = max(abs(dx), abs(dy))
-    return CGPoint(x: start.x + (dx < 0 ? -side : side), y: start.y + (dy < 0 ? -side : side))
+func snapSquare(from a: CGPoint, to b: CGPoint) -> CGPoint {
+    let dx = b.x - a.x, dy = b.y - a.y, s = max(abs(dx), abs(dy))
+    return CGPoint(x: a.x + (dx < 0 ? -s : s), y: a.y + (dy < 0 ? -s : s))
 }
 
-func snapAngle(from start: CGPoint, to end: CGPoint) -> CGPoint {
-    let dx = end.x - start.x, dy = end.y - start.y
-    let dist = hypot(dx, dy)
-    let snapped = (atan2(dy, dx) / (.pi / 4)).rounded() * (.pi / 4)
-    return CGPoint(x: start.x + cos(snapped) * dist, y: start.y + sin(snapped) * dist)
+func snapAngle(from a: CGPoint, to b: CGPoint) -> CGPoint {
+    let dx = b.x - a.x, dy = b.y - a.y, d = hypot(dx, dy), ang = (atan2(dy, dx) / (.pi / 4)).rounded() * (.pi / 4)
+    return CGPoint(x: a.x + cos(ang) * d, y: a.y + sin(ang) * d)
 }
 
-private func distanceToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
-    let dx = b.x - a.x, dy = b.y - a.y
-    let lenSq = dx * dx + dy * dy
-    if lenSq < 0.0001 { return hypot(p.x - a.x, p.y - a.y) }
-    let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
+private func distToSeg(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+    let dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy
+    if l2 < 0.0001 { return hypot(p.x - a.x, p.y - a.y) }
+    let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2))
     return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
 }
 
-func drawMarks(_ marks: [Mark], in context: CGContext, sources: [ScreenFrame]) {
-    // Opaque redactions remain opaque even when later effects sample the source image.
-    for mark in marks where mark.tool != .cover { mark.draw(in: context, sources: sources) }
-    for mark in marks where mark.tool == .cover { mark.draw(in: context, sources: sources) }
+func drawMarks(_ marks: [Mark], in ctx: CGContext, sources: [ScreenFrame]) {
+    for m in marks where m.tool != .cover { m.draw(in: ctx, sources: sources) }
+    for m in marks where m.tool == .cover { m.draw(in: ctx, sources: sources) }
 }
