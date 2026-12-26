@@ -151,7 +151,7 @@ final class MarkupShelf: NSView {
 
     func refresh() {
         for (button, tool) in zip(tools, MarkTool.allCases) { button.chosen = session.tool == tool }
-        undoButton.isEnabled = !session.marks.isEmpty
+        undoButton.isEnabled = session.canUndo
         undoButton.needsDisplay = true
         redoButton.isEnabled = session.canRedo
         redoButton.needsDisplay = true

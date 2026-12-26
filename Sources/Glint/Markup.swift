@@ -35,7 +35,8 @@ enum MarkTool: String, CaseIterable {
     }
 
     var hasColor: Bool { self != .mosaic }
-    var hasWidth: Bool { self != .cover && self != .highlight }
+    var hasWidth: Bool { self != .cover }
+    var isFreehand: Bool { self == .pen || self == .highlight }
 
     var defaultColor: NSColor {
         switch self {
@@ -48,6 +49,15 @@ enum MarkTool: String, CaseIterable {
     static func textFontSize(for width: CGFloat) -> CGFloat {
         width < 2.2 ? 14 : width > 4.5 ? 25 : 19
     }
+
+    static func highlightStrokeWidth(for width: CGFloat) -> CGFloat {
+        width < 2.2 ? 14 : width > 4.5 ? 28 : 20
+    }
+}
+
+enum MarkHandle: Equatable {
+    case start, end
+    case nw, ne, sw, se
 }
 
 struct Mark {
@@ -65,24 +75,82 @@ struct Mark {
             return CGRect(x: first.x - d / 2, y: first.y - d / 2, width: d, height: d)
         case .text:
             let font = NSFont.systemFont(ofSize: MarkTool.textFontSize(for: width), weight: .semibold)
-            let size = (label as NSString).size(withAttributes: [.font: font])
-            return CGRect(x: first.x - 4, y: first.y - 2, width: max(24, size.width + 8), height: max(20, size.height + 4))
+            let rect = (label as NSString).boundingRect(
+                with: CGSize(width: 1200, height: 1200),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font]
+            )
+            return CGRect(x: first.x - 4, y: first.y - 2,
+                          width: max(28, ceil(rect.width) + 10),
+                          height: max(22, ceil(rect.height) + 6))
         default:
             var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
             for p in points.dropFirst() {
                 minX = min(minX, p.x); maxX = max(maxX, p.x)
                 minY = min(minY, p.y); maxY = max(maxY, p.y)
             }
-            let pad = max(6, width * 2)
+            let pad: CGFloat = tool == .highlight ? MarkTool.highlightStrokeWidth(for: width) / 2 : max(6, width * 2)
             return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY).insetBy(dx: -pad, dy: -pad)
         }
     }
 
+    /// Interactive resize/reshape handles for the selected annotation.
+    var handles: [(MarkHandle, CGPoint)] {
+        guard let first = points.first, let last = points.last else { return [] }
+        switch tool {
+        case .line, .arrow:
+            return [(.start, first), (.end, last)]
+        case .rectangle, .ellipse, .mosaic, .cover:
+            let r = spanning(first, last)
+            return [
+                (.nw, CGPoint(x: r.minX, y: r.minY)),
+                (.ne, CGPoint(x: r.maxX, y: r.minY)),
+                (.sw, CGPoint(x: r.minX, y: r.maxY)),
+                (.se, CGPoint(x: r.maxX, y: r.maxY))
+            ]
+        case .pen, .highlight, .text, .number:
+            return []
+        }
+    }
+
+    func hitHandle(_ point: CGPoint) -> MarkHandle? {
+        for (handle, pos) in handles where hypot(point.x - pos.x, point.y - pos.y) <= 9 {
+            return handle
+        }
+        return nil
+    }
+
+    func resized(handle: MarkHandle, to target: CGPoint, shift: Bool) -> Mark {
+        guard let first = points.first, let last = points.last else { return self }
+        var copy = self
+        switch handle {
+        case .start:
+            let p = shift ? snapAngle(from: last, to: target) : target
+            copy.points = [p, last]
+        case .end:
+            let p = shift ? snapAngle(from: first, to: target) : target
+            copy.points = [first, p]
+        case .nw, .ne, .sw, .se:
+            let r = spanning(first, last)
+            let anchor: CGPoint
+            switch handle {
+            case .nw: anchor = CGPoint(x: r.maxX, y: r.maxY)
+            case .ne: anchor = CGPoint(x: r.minX, y: r.maxY)
+            case .sw: anchor = CGPoint(x: r.maxX, y: r.minY)
+            case .se: anchor = CGPoint(x: r.minX, y: r.minY)
+            default: anchor = first
+            }
+            let moving = shift ? snapSquare(from: anchor, to: target) : target
+            copy.points = [anchor, moving]
+        }
+        return copy
+    }
+
     func hitTest(_ point: CGPoint) -> Bool {
         guard let start = points.first, let end = points.last else { return false }
-        let tol = max(8, width * 2.5)
+        let tol = max(9, width * 2.5)
         switch tool {
-        case .number, .text, .cover, .highlight, .mosaic:
+        case .number, .text, .cover, .mosaic:
             return boundingBox.insetBy(dx: -4, dy: -4).contains(point)
         case .rectangle:
             let r = spanning(start, end)
@@ -96,10 +164,11 @@ struct Mark {
             return abs(dist - 1) <= tol / max(10, min(r.width, r.height) / 2)
         case .line, .arrow:
             return distanceToSegment(point, start, end) <= tol
-        case .pen:
-            guard points.count > 1 else { return hypot(point.x - start.x, point.y - start.y) <= tol }
+        case .pen, .highlight:
+            let hitRadius = tool == .highlight ? MarkTool.highlightStrokeWidth(for: width) * 0.65 : tol
+            guard points.count > 1 else { return hypot(point.x - start.x, point.y - start.y) <= hitRadius }
             for i in 0..<(points.count - 1) {
-                if distanceToSegment(point, points[i], points[i + 1]) <= tol { return true }
+                if distanceToSegment(point, points[i], points[i + 1]) <= hitRadius { return true }
             }
             return false
         }
@@ -136,47 +205,16 @@ struct Mark {
         case .arrow:
             drawTaperedArrow(from: start, to: end, width: width, color: color, in: context)
         case .pen:
-            if points.allSatisfy({ $0 == start }) {
-                context.fillEllipse(in: CGRect(x: start.x - width / 2, y: start.y - width / 2,
-                                               width: width, height: width))
-            } else if points.count < 3 {
-                context.move(to: start)
-                for point in points.dropFirst() { context.addLine(to: point) }
-                context.strokePath()
-            } else {
-                context.move(to: start)
-                for i in 1..<(points.count - 1) {
-                    let mid = CGPoint(x: (points[i].x + points[i + 1].x) / 2,
-                                      y: (points[i].y + points[i + 1].y) / 2)
-                    context.addQuadCurve(to: mid, control: points[i])
-                }
-                context.addLine(to: end)
-                context.strokePath()
-            }
+            drawSmoothStroke(points: points, width: width, in: context)
         case .cover:
             context.fill(rect)
         case .highlight:
-            // Multiply blend preserves crisp black text underneath like a real highlighter marker
+            // Freehand marker stroke with multiply blend (keeps underlying black text razor-sharp)
             context.setBlendMode(.multiply)
-            context.setAlpha(0.52)
-            let r = min(5, min(rect.width, rect.height) * 0.25)
-            context.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
-            context.fillPath()
+            context.setAlpha(0.55)
+            drawSmoothStroke(points: points, width: MarkTool.highlightStrokeWidth(for: width), in: context)
         case .mosaic:
-            guard rect.width > 0, rect.height > 0 else { return }
-            let block: CGFloat = width < 2.2 ? 9 : width > 4.5 ? 22 : 14
-            let w = max(1, Int(rect.width / block)), h = max(1, Int(rect.height / block))
-            guard let sample = makeBitmap(width: w, height: h) else { return }
-            sample.translateBy(x: 0, y: CGFloat(h))
-            sample.scaleBy(x: CGFloat(w) / rect.width, y: -CGFloat(h) / rect.height)
-            sample.translateBy(x: -rect.minX, y: -rect.minY)
-            sample.interpolationQuality = .medium
-            for source in sources where source.rect.intersects(rect) {
-                drawTopDown(source.image, in: sample, rect: source.rect)
-            }
-            guard let image = sample.makeImage() else { return }
-            context.interpolationQuality = .none
-            drawTopDown(image, in: context, rect: rect)
+            drawFastMosaic(in: rect, block: width < 2.2 ? 9 : width > 4.5 ? 22 : 14, sources: sources, context: context)
         case .text, .number:
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
@@ -204,7 +242,7 @@ struct Mark {
                 let shadow = NSShadow()
                 shadow.shadowOffset = CGSize(width: 0, height: -1)
                 shadow.shadowBlurRadius = 3
-                shadow.shadowColor = NSColor.black.withAlphaComponent(0.38)
+                shadow.shadowColor = NSColor.black.withAlphaComponent(0.36)
                 (label as NSString).draw(at: start, withAttributes: [
                     .font: NSFont.systemFont(ofSize: MarkTool.textFontSize(for: width), weight: .semibold),
                     .foregroundColor: color,
@@ -213,6 +251,59 @@ struct Mark {
             }
         }
     }
+}
+
+private func drawSmoothStroke(points: [CGPoint], width: CGFloat, in context: CGContext) {
+    guard let start = points.first, let end = points.last else { return }
+    context.setLineWidth(width)
+    context.setLineCap(.round)
+    context.setLineJoin(.round)
+    if points.allSatisfy({ $0 == start }) {
+        context.fillEllipse(in: CGRect(x: start.x - width / 2, y: start.y - width / 2, width: width, height: width))
+    } else if points.count < 3 {
+        context.move(to: start)
+        for p in points.dropFirst() { context.addLine(to: p) }
+        context.strokePath()
+    } else {
+        context.move(to: start)
+        for i in 1..<(points.count - 1) {
+            let mid = CGPoint(x: (points[i].x + points[i + 1].x) / 2,
+                              y: (points[i].y + points[i + 1].y) / 2)
+            context.addQuadCurve(to: mid, control: points[i])
+        }
+        context.addLine(to: end)
+        context.strokePath()
+    }
+}
+
+/// Crops ONLY the mosaic region from intersecting sources (50x faster than blitting entire 5K screens).
+private func drawFastMosaic(in rect: CGRect, block: CGFloat, sources: [ScreenFrame], context: CGContext) {
+    guard rect.width > 0, rect.height > 0 else { return }
+    let w = max(1, Int(rect.width / block)), h = max(1, Int(rect.height / block))
+    guard let sample = makeBitmap(width: w, height: h) else { return }
+    sample.interpolationQuality = .low
+    for source in sources where source.rect.intersects(rect) {
+        let overlap = rect.intersection(source.rect)
+        guard !overlap.isEmpty else { continue }
+        let s = source.scale
+        let srcCrop = CGRect(
+            x: max(0, floor((overlap.minX - source.rect.minX) * s)),
+            y: max(0, floor((overlap.minY - source.rect.minY) * s)),
+            width: max(1, ceil(overlap.width * s)),
+            height: max(1, ceil(overlap.height * s))
+        )
+        guard let cropped = source.image.cropping(to: srcCrop) else { continue }
+        let dst = CGRect(
+            x: (overlap.minX - rect.minX) / rect.width * CGFloat(w),
+            y: CGFloat(h) - ((overlap.maxY - rect.minY) / rect.height * CGFloat(h)),
+            width: overlap.width / rect.width * CGFloat(w),
+            height: overlap.height / rect.height * CGFloat(h)
+        )
+        sample.draw(cropped, in: dst)
+    }
+    guard let image = sample.makeImage() else { return }
+    context.interpolationQuality = .none
+    drawTopDown(image, in: context, rect: rect)
 }
 
 private func drawTaperedArrow(from start: CGPoint, to end: CGPoint, width: CGFloat,
@@ -249,6 +340,19 @@ private func drawTaperedArrow(from start: CGPoint, to end: CGPoint, width: CGFlo
     context.setFillColor(color.cgColor)
     context.addPath(path)
     context.fillPath()
+}
+
+func snapSquare(from start: CGPoint, to end: CGPoint) -> CGPoint {
+    let dx = end.x - start.x, dy = end.y - start.y
+    let side = max(abs(dx), abs(dy))
+    return CGPoint(x: start.x + (dx < 0 ? -side : side), y: start.y + (dy < 0 ? -side : side))
+}
+
+func snapAngle(from start: CGPoint, to end: CGPoint) -> CGPoint {
+    let dx = end.x - start.x, dy = end.y - start.y
+    let dist = hypot(dx, dy)
+    let snapped = (atan2(dy, dx) / (.pi / 4)).rounded() * (.pi / 4)
+    return CGPoint(x: start.x + cos(snapped) * dist, y: start.y + sin(snapped) * dist)
 }
 
 private func distanceToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {

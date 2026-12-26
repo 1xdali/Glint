@@ -8,8 +8,15 @@ final class CaptureWindow: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, let session {
             if let editor = contentView as? OverlayView, editor.isEnteringText {
-                if event.keyCode == 53 { editor.finishText(commit: false); return }
-                if event.keyCode == 36 || event.keyCode == 76 { editor.finishText(commit: true); return }
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                // Always let active IME composition (Chinese/Japanese pinyin) handle Enter/Esc!
+                if !editor.isComposingIME {
+                    if event.keyCode == 53 { editor.finishText(commit: false); return }
+                    if (event.keyCode == 36 || event.keyCode == 76) && flags.contains(.command) {
+                        editor.finishText(commit: true)
+                        return
+                    }
+                }
                 super.sendEvent(event)
                 return
             }
@@ -38,7 +45,7 @@ final class CaptureWindow: NSPanel {
     }
 }
 
-final class OverlayView: NSView, NSTextFieldDelegate {
+final class OverlayView: NSView, NSTextViewDelegate {
     let session: CaptureSession
     let screenIndex: Int
     let safeRect: CGRect
@@ -52,8 +59,9 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     private let markDeleteButton = MarkDeleteChip()
 
     private var gripStart: CGPoint = .zero
-    private var textEntry: (field: InlineTextField, point: CGPoint, editingIndex: Int?)?
+    private var textEntry: (editor: InlineTextEditor, point: CGPoint, editingIndex: Int?)?
     var isEnteringText: Bool { textEntry != nil }
+    var isComposingIME: Bool { textEntry?.editor.hasMarkedText() == true }
     private var tracking: NSTrackingArea?
     private var screen: ScreenFrame { session.screens[screenIndex] }
 
@@ -73,7 +81,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         super.init(frame: CGRect(origin: .zero, size: size))
         wantsLayer = true
 
-        // GPU-cached frozen screen image (never redrawn on CPU during mouse movement)
         backdropView.frame = bounds
         backdropView.imageScaling = .scaleAxesIndependently
         backdropView.image = NSImage(cgImage: session.screens[screenIndex].image, size: size)
@@ -133,7 +140,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         shelf.isHidden = !active || session.gesture != nil || session.editing
         let gestureKeepsTools: Bool
         switch session.gesture {
-        case .draw, .moveMark, nil: gestureKeepsTools = true
+        case .draw, .moveMark, .resizeMark, nil: gestureKeepsTools = true
         default: gestureKeepsTools = false
         }
         markup.isHidden = !active || !session.editing || !gestureKeepsTools
@@ -153,7 +160,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             let height = MarkupOptionsBar.totalHeight
             let visible = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
             let anchorX = markup.frame.minX + (markup.activeToolMidX() ?? 60)
-            // Center naturally beneath the active tool while staying cleanly inside the visible screen
             let desiredX = anchorX - width / 2
             let minX = max(visible.minX + 12, markup.frame.minX)
             let maxX = min(visible.maxX - width - 12, markup.frame.maxX - width)
@@ -183,7 +189,7 @@ final class OverlayView: NSView, NSTextFieldDelegate {
             shelf.refresh()
         }
 
-        // Position corner delete chip on the currently selected mark (when not actively dragging/typing)
+        // Anchor crisp delete chip at top-right of the selected mark (when not actively dragging/typing)
         if session.editing, session.gesture == nil, !isEnteringText,
            let idx = session.selectedMarkIndex, session.marks.indices.contains(idx) {
             let localBox = session.marks[idx].boundingBox.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
@@ -224,20 +230,25 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         }
         if let selection = session.validSelection {
             let p = point(event)
+            // Selected mark handles
+            if let idx = session.selectedMarkIndex, session.marks.indices.contains(idx),
+               session.marks[idx].hitHandle(p) != nil {
+                NSCursor.crosshair.set()
+                return
+            }
+            // Existing mark hover
+            let allowPick = session.tool == nil || !(session.tool?.isFreehand ?? false)
+            if allowPick, session.marks.contains(where: { $0.hitTest(p) }) {
+                NSCursor.openHand.set()
+                return
+            }
             switch BoxHandle.hit(p, in: selection) {
             case .n, .s: NSCursor.resizeUpDown.set(); return
             case .e, .w: NSCursor.resizeLeftRight.set(); return
             case .nw, .ne, .sw, .se: NSCursor.crosshair.set(); return
             case nil:
                 if selection.contains(p) {
-                    if session.tool == .text {
-                        if session.marks.contains(where: { $0.tool == .text && $0.hitTest(p) }) {
-                            NSCursor.openHand.set()
-                        } else {
-                            NSCursor.iBeam.set()
-                        }
-                        return
-                    }
+                    if session.tool == .text { NSCursor.iBeam.set(); return }
                     if session.tool == nil { NSCursor.openHand.set(); return }
                 }
             }
@@ -256,7 +267,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
 
     override func mouseDown(with event: NSEvent) {
         let loc = convert(event.locationInWindow, from: nil)
-        // Clicking inside optionsBar while typing text should NOT commit & dismiss the live text box!
         if !optionsBar.isHidden && optionsBar.frame.contains(loc) { return }
         finishText(commit: true)
         window?.makeFirstResponder(self)
@@ -273,7 +283,6 @@ final class OverlayView: NSView, NSTextFieldDelegate {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        // Right-clicking an existing mark deletes it immediately; otherwise cancels capture
         let p = point(event)
         if session.editing, let idx = session.marks.indices.reversed().first(where: { session.marks[$0].hitTest(p) }) {
             session.selectedMarkIndex = idx
@@ -289,17 +298,17 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         let color = existing?.color ?? session.ink[.text] ?? MarkTool.text.defaultColor
         let width = existing?.width ?? session.thickness
         let fontSize = MarkTool.textFontSize(for: width)
-        let field = InlineTextField(color: color, fontSize: fontSize)
-        if let existing { field.stringValue = existing.label }
-        let height = ceil(fontSize * 1.38) + 8
-        let initialW = max(120, ceil((field.stringValue as NSString).size(withAttributes: [.font: field.font!]).width) + 28)
-        let x = min(max(8, point.x - screen.rect.minX - 2), bounds.width - initialW - 8)
-        let y = min(max(8, point.y - screen.rect.minY - 2), bounds.height - height - 8)
-        field.frame = CGRect(x: x, y: y, width: initialW, height: height)
-        field.delegate = self
-        textEntry = (field, point, index)
-        addSubview(field)
-        window?.makeFirstResponder(field)
+
+        let editor = InlineTextEditor(color: color, fontSize: fontSize)
+        editor.delegate = self
+        if let existing { editor.string = existing.label }
+        let x = min(max(8, point.x - screen.rect.minX - 4), bounds.width - 140)
+        let y = min(max(8, point.y - screen.rect.minY - 4), bounds.height - 44)
+        editor.frame = CGRect(x: x, y: y, width: 140, height: ceil(fontSize * 1.45) + 10)
+        textEntry = (editor, point, index)
+        addSubview(editor)
+        resizeTextEditor(editor)
+        window?.makeFirstResponder(editor)
         canvasLayerView.needsDisplay = true
     }
 
@@ -307,30 +316,36 @@ final class OverlayView: NSView, NSTextFieldDelegate {
         guard let entry = textEntry else { return }
         let color = session.ink[.text] ?? MarkTool.text.defaultColor
         let fontSize = MarkTool.textFontSize(for: session.thickness)
-        entry.field.textColor = color
-        entry.field.font = .systemFont(ofSize: fontSize, weight: .semibold)
-        entry.field.frame.size.height = ceil(fontSize * 1.38) + 8
-        resizeTextField(entry.field)
-        window?.makeFirstResponder(entry.field)
+        entry.editor.applyStyle(color: color, fontSize: fontSize)
+        resizeTextEditor(entry.editor)
+        window?.makeFirstResponder(entry.editor)
     }
 
-    func controlTextDidChange(_ obj: Notification) {
+    func textDidChange(_ notification: Notification) {
         guard let entry = textEntry else { return }
-        resizeTextField(entry.field)
+        resizeTextEditor(entry.editor)
     }
 
-    private func resizeTextField(_ field: InlineTextField) {
-        let font = field.font ?? NSFont.systemFont(ofSize: 19, weight: .semibold)
-        let text = field.stringValue.isEmpty ? "输入文字" : field.stringValue
-        let measured = (text as NSString).size(withAttributes: [.font: font]).width
-        field.frame.size.width = min(bounds.width - field.frame.minX - 12, max(110, ceil(measured) + 26))
+    private func resizeTextEditor(_ editor: InlineTextEditor) {
+        let font = editor.font ?? NSFont.systemFont(ofSize: 19, weight: .semibold)
+        let text = editor.string.isEmpty ? "输入文字" : editor.string
+        let maxW = max(120, bounds.width - editor.frame.minX - 16)
+        let rect = (text as NSString).boundingRect(
+            with: CGSize(width: maxW - 16, height: 800),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        )
+        let minLineH = ceil(font.ascender - font.descender + font.leading)
+        let newW = min(maxW, max(92, ceil(rect.width) + 26))
+        let newH = max(minLineH + 12, ceil(rect.height) + 14)
+        editor.frame.size = CGSize(width: newW, height: newH)
     }
 
     func finishText(commit: Bool) {
         guard let entry = textEntry else { return }
         textEntry = nil
-        let value = entry.field.stringValue
-        entry.field.removeFromSuperview()
+        let value = entry.editor.string
+        entry.editor.removeFromSuperview()
         if commit { session.addText(value, at: entry.point, replacing: entry.editingIndex) }
         window?.makeFirstResponder(self)
         canvasLayerView.needsDisplay = true
@@ -384,12 +399,31 @@ private final class OverlayCanvasView: NSView {
             context.translateBy(x: -screen.rect.minX, y: -screen.rect.minY)
             context.clip(to: output)
             drawMarks(visibleMarks + (session.draft.map { [$0] } ?? []), in: context, sources: session.sources)
+
+            // Draw dashed selection box + interactive resize/reshape handles on the selected mark
             if let idx = session.selectedMarkIndex, idx != hiddenIndex, session.marks.indices.contains(idx) {
-                let box = session.marks[idx].boundingBox
-                context.setStrokeColor(frameBlue.cgColor)
-                context.setLineWidth(1.2)
+                let mark = session.marks[idx]
+                let box = mark.boundingBox
+                context.saveGState()
+                context.setStrokeColor(frameBlue.withAlphaComponent(0.9).cgColor)
+                context.setLineWidth(1.1)
                 context.setLineDash(phase: 0, lengths: [4, 3])
                 context.stroke(box)
+                context.restoreGState()
+
+                for (_, pos) in mark.handles {
+                    let dot = CGRect(x: pos.x - 4.5, y: pos.y - 4.5, width: 9, height: 9)
+                    context.saveGState()
+                    context.setShadow(offset: CGSize(width: 0, height: 1), blur: 3,
+                                      color: NSColor.black.withAlphaComponent(0.32).cgColor)
+                    NSColor.white.setFill()
+                    let circle = NSBezierPath(ovalIn: dot)
+                    circle.fill()
+                    context.restoreGState()
+                    frameBlue.setStroke()
+                    circle.lineWidth = 1.6
+                    circle.stroke()
+                }
             }
             context.restoreGState()
         }
@@ -478,19 +512,27 @@ private final class OverlayCanvasView: NSView {
     }
 }
 
-/// Transparent, background-free WYSIWYG inline text editor with a crisp dashed blue outline (Figma / Feishu style).
-final class InlineTextField: NSTextField {
+/// Real IME-safe, multi-line, 100% transparent NSTextView with a crisp dashed blue outline (Figma / Feishu craft).
+final class InlineTextEditor: NSTextView {
     private let dashedBorder = CAShapeLayer()
 
     init(color: NSColor, fontSize: CGFloat) {
-        super.init(frame: .zero)
-        font = .systemFont(ofSize: fontSize, weight: .semibold)
-        textColor = color
-        placeholderString = "输入文字"
-        isBordered = false
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: 1000, height: 1000))
+        container.widthTracksTextView = true
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        super.init(frame: .zero, textContainer: container)
+
+        isRichText = false
+        importsGraphics = false
         drawsBackground = false
         backgroundColor = .clear
-        focusRingType = .none
+        textContainerInset = CGSize(width: 4, height: 4)
+        insertionPointColor = frameBlue
+        isHorizontallyResizable = false
+        isVerticallyResizable = false
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
 
@@ -499,13 +541,27 @@ final class InlineTextField: NSTextField {
         dashedBorder.lineWidth = 1.2
         dashedBorder.lineDashPattern = [4, 3]
         layer?.addSublayer(dashedBorder)
+
+        applyStyle(color: color, fontSize: fontSize)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func applyStyle(color: NSColor, fontSize: CGFloat) {
+        let styledFont = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        font = styledFont
+        textColor = color
+        typingAttributes = [.font: styledFont, .foregroundColor: color]
+        if let storage = textStorage, storage.length > 0 {
+            storage.addAttributes([.font: styledFont, .foregroundColor: color],
+                                  range: NSRange(location: 0, length: storage.length))
+        }
+    }
 
     override func layout() {
         super.layout()
         dashedBorder.frame = bounds
-        dashedBorder.path = CGPath(roundedRect: bounds.insetBy(dx: 0.6, dy: 0.6), cornerWidth: 4, cornerHeight: 4, transform: nil)
+        dashedBorder.path = CGPath(roundedRect: bounds.insetBy(dx: 0.6, dy: 0.6),
+                                   cornerWidth: 4, cornerHeight: 4, transform: nil)
     }
 }
 

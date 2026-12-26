@@ -45,7 +45,8 @@ final class CaptureSession {
         case move(CGPoint, CGRect)
         case resize(CGPoint, CGRect, BoxHandle)
         case draw
-        case moveMark(Int, CGPoint, Mark)
+        case moveMark(Int, CGPoint, Mark, [Mark])
+        case resizeMark(Int, MarkHandle, Mark, [Mark])
     }
 
     let screens: [ScreenFrame]
@@ -64,7 +65,8 @@ final class CaptureSession {
     var hintOverride: String?
     var asset: ScreenFrame?
     var marks: [Mark] = []
-    private(set) var redoStack: [Mark] = []
+    private var undoHistory: [[Mark]] = []
+    private var redoHistory: [[Mark]] = []
     var selectedMarkIndex: Int?
     var draft: Mark?
     var tool: MarkTool?
@@ -82,7 +84,8 @@ final class CaptureSession {
         validSelection != nil && (asset != nil || mode == .region)
     }
 
-    var canRedo: Bool { !redoStack.isEmpty }
+    var canUndo: Bool { !undoHistory.isEmpty || !marks.isEmpty }
+    var canRedo: Bool { !redoHistory.isEmpty }
     var sources: [ScreenFrame] { asset.map { [$0] } ?? screens }
 
     /// Tool currently driving the docked options bar (either active drawing tool or selected mark's tool).
@@ -90,6 +93,12 @@ final class CaptureSession {
         if let tool { return tool }
         if let idx = selectedMarkIndex, marks.indices.contains(idx) { return marks[idx].tool }
         return nil
+    }
+
+    private func recordSnapshot(_ snapshot: [Mark]) {
+        undoHistory.append(snapshot)
+        if undoHistory.count > 60 { undoHistory.removeFirst() }
+        redoHistory.removeAll()
     }
 
     func use(_ tool: MarkTool) {
@@ -101,6 +110,7 @@ final class CaptureSession {
     func setActiveColor(_ color: NSColor) {
         if let tool { ink[tool] = color }
         if let idx = selectedMarkIndex, marks.indices.contains(idx) {
+            recordSnapshot(marks)
             let old = marks[idx]
             marks[idx] = Mark(tool: old.tool, points: old.points, color: color, width: old.width, label: old.label)
             ink[old.tool] = color
@@ -111,6 +121,7 @@ final class CaptureSession {
     func setActiveThickness(_ width: CGFloat) {
         thickness = width
         if let idx = selectedMarkIndex, marks.indices.contains(idx) {
+            recordSnapshot(marks)
             let old = marks[idx]
             marks[idx] = Mark(tool: old.tool, points: old.points, color: old.color, width: width, label: old.label)
         }
@@ -120,9 +131,9 @@ final class CaptureSession {
     func addText(_ value: String, at point: CGPoint, replacing index: Int? = nil) {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if let index, marks.indices.contains(index) {
+            let previous = marks
             if text.isEmpty {
-                let removed = marks.remove(at: index)
-                redoStack.append(removed)
+                marks.remove(at: index)
                 selectedMarkIndex = nil
             } else {
                 let old = marks[index]
@@ -130,12 +141,13 @@ final class CaptureSession {
                                     color: ink[.text] ?? old.color, width: thickness, label: text)
                 selectedMarkIndex = index
             }
+            recordSnapshot(previous)
             onChange()
             return
         }
         guard !text.isEmpty else { return }
+        recordSnapshot(marks)
         marks.append(makeMark(.text, at: point, label: text))
-        redoStack.removeAll()
         selectedMarkIndex = marks.count - 1
         onChange()
     }
@@ -152,15 +164,23 @@ final class CaptureSession {
     }
 
     func undo() {
-        guard let last = marks.popLast() else { return }
-        redoStack.append(last)
-        selectedMarkIndex = nil
-        onChange()
+        if let previous = undoHistory.popLast() {
+            redoHistory.append(marks)
+            marks = previous
+            selectedMarkIndex = nil
+            onChange()
+        } else if !marks.isEmpty {
+            redoHistory.append(marks)
+            marks.removeLast()
+            selectedMarkIndex = nil
+            onChange()
+        }
     }
 
     func redo() {
-        guard let restored = redoStack.popLast() else { return }
-        marks.append(restored)
+        guard let next = redoHistory.popLast() else { return }
+        undoHistory.append(marks)
+        marks = next
         selectedMarkIndex = nil
         onChange()
     }
@@ -168,8 +188,8 @@ final class CaptureSession {
     @discardableResult
     func deleteSelectedMark() -> Bool {
         guard let index = selectedMarkIndex, marks.indices.contains(index) else { return false }
-        let removed = marks.remove(at: index)
-        redoStack.append(removed)
+        recordSnapshot(marks)
+        marks.remove(at: index)
         selectedMarkIndex = nil
         onChange()
         return true
@@ -236,7 +256,15 @@ final class CaptureSession {
             return
         }
         if let rect = validSelection {
-            // Double-click on an existing text mark re-edits it inline
+            // 1. Check resize/reshape handles of the currently selected mark FIRST
+            if let idx = selectedMarkIndex, marks.indices.contains(idx),
+               let handle = marks[idx].hitHandle(point) {
+                gesture = .resizeMark(idx, handle, marks[idx], marks)
+                onChange()
+                return
+            }
+
+            // 2. Double-click on an existing text mark re-edits it inline
             if clicks == 2,
                let hitIndex = marks.indices.reversed().first(where: { marks[$0].tool == .text && marks[$0].hitTest(point) }) {
                 selectedMarkIndex = hitIndex
@@ -246,41 +274,45 @@ final class CaptureSession {
                 onText(mark.points.first ?? point, hitIndex)
                 return
             }
+
+            // 3. Double-click on empty selection commits copy when no drawing tool is active
             if clicks == 2, tool == nil, rect.contains(point) {
                 onCommit(false)
                 return
             }
+
+            // 4. Selection box resize handles
             if let handle = BoxHandle.hit(point, in: rect) {
                 selectedMarkIndex = nil
                 gesture = .resize(point, rect, handle)
                 return
             }
+
             if rect.contains(point) {
+                // 5. Clicking directly on an existing mark selects & drags it (even while a non-freehand tool is active!)
+                let allowDirectPick = tool == nil || !(tool?.isFreehand ?? false)
+                if allowDirectPick,
+                   let hitIndex = marks.indices.reversed().first(where: { marks[$0].hitTest(point) }) {
+                    selectedMarkIndex = hitIndex
+                    gesture = .moveMark(hitIndex, point, marks[hitIndex], marks)
+                    onChange()
+                    return
+                }
+
+                // 6. Otherwise draw with the active tool, or drag the selection frame
                 if let tool {
-                    // Clicking an existing text mark while in Text tool selects/drags it instead of stacking
-                    if tool == .text,
-                       let hitIndex = marks.indices.reversed().first(where: { marks[$0].tool == .text && marks[$0].hitTest(point) }) {
-                        selectedMarkIndex = hitIndex
-                        gesture = .moveMark(hitIndex, point, marks[hitIndex])
-                        onChange()
-                        return
-                    }
                     selectedMarkIndex = nil
                     if tool == .text { onText(point, nil); return }
                     if tool == .number {
-                        marks.append(makeMark(.number, at: point,
-                                              label: String(marks.filter { $0.tool == .number }.count + 1)))
-                        redoStack.removeAll()
+                        recordSnapshot(marks)
+                        let nextNum = (marks.filter { $0.tool == .number }.compactMap { Int($0.label) }.max() ?? 0) + 1
+                        marks.append(makeMark(.number, at: point, label: String(nextNum)))
                         selectedMarkIndex = marks.count - 1
                         onChange()
                         return
                     }
                     draft = makeMark(tool, at: point)
                     gesture = .draw
-                } else if let hitIndex = marks.indices.reversed().first(where: { marks[$0].hitTest(point) }) {
-                    selectedMarkIndex = hitIndex
-                    gesture = .moveMark(hitIndex, point, marks[hitIndex])
-                    onChange()
                 } else {
                     selectedMarkIndex = nil
                     gesture = .move(point, rect)
@@ -291,7 +323,8 @@ final class CaptureSession {
         }
         if asset != nil { return }
         marks.removeAll()
-        redoStack.removeAll()
+        undoHistory.removeAll()
+        redoHistory.removeAll()
         selectedMarkIndex = nil
         tool = nil
         shelfOrigin = nil
@@ -306,28 +339,36 @@ final class CaptureSession {
         hoverPoint = point
         switch gesture {
         case let .select(start):
-            let constrained = shift ? constrainSquare(from: start, to: point) : point
+            let constrained = shift ? snapSquare(from: start, to: point) : point
             selection = spanning(start, clamp(constrained, to: bounds))
         case let .move(start, original):
             selection = moved(original, by: delta(from: start, to: point), within: bounds)
         case let .resize(start, original, handle):
             selection = handle.resize(original, by: delta(from: start, to: point), within: bounds)
-        case let .moveMark(index, start, original):
+        case let .moveMark(index, start, original, _):
             guard marks.indices.contains(index) else { return }
             marks[index] = original.translated(by: delta(from: start, to: point))
+        case let .resizeMark(index, handle, original, _):
+            guard let selection, marks.indices.contains(index) else { return }
+            marks[index] = original.resized(handle: handle, to: clamp(point, to: selection), shift: shift)
         case .draw:
             guard let selection, var draft else { return }
             let raw = clamp(point, to: selection)
-            if draft.tool == .pen {
-                if let last = draft.points.last, hypot(raw.x - last.x, raw.y - last.y) >= 1.5 {
+            if draft.tool.isFreehand {
+                if shift, let origin = draft.points.first {
+                    let snapped = clamp(snapAngle(from: origin, to: raw), to: selection)
+                    draft.points = [origin, snapped]
+                } else if let last = draft.points.last, hypot(raw.x - last.x, raw.y - last.y) >= 1.5 {
                     draft.points.append(raw)
                 }
             } else if let origin = draft.points.first {
                 let target: CGPoint
                 if shift {
                     switch draft.tool {
-                    case .rectangle, .ellipse: target = clamp(constrainSquare(from: origin, to: raw), to: selection)
-                    case .line, .arrow: target = clamp(constrainAngle(from: origin, to: raw), to: selection)
+                    case .rectangle, .ellipse, .mosaic, .cover:
+                        target = clamp(snapSquare(from: origin, to: raw), to: selection)
+                    case .line, .arrow:
+                        target = clamp(snapAngle(from: origin, to: raw), to: selection)
                     default: target = raw
                     }
                 } else {
@@ -344,15 +385,27 @@ final class CaptureSession {
     }
 
     func end(at point: CGPoint, shift: Bool = false) {
-        guard gesture != nil else { return }
+        guard let activeGesture = gesture else { return }
         drag(to: point, shift: shift)
-        if let draft {
-            if draft.tool == .pen || draft.points.first != draft.points.last {
-                marks.append(draft)
-                redoStack.removeAll()
-                selectedMarkIndex = marks.count - 1
+        switch activeGesture {
+        case let .moveMark(index, _, original, before):
+            if marks.indices.contains(index), marks[index].points != original.points {
+                recordSnapshot(before)
             }
-            self.draft = nil
+        case let .resizeMark(index, _, original, before):
+            if marks.indices.contains(index), marks[index].points != original.points {
+                recordSnapshot(before)
+            }
+        case .draw:
+            if let draft {
+                if draft.tool.isFreehand || draft.points.first != draft.points.last {
+                    recordSnapshot(marks)
+                    marks.append(draft)
+                    selectedMarkIndex = marks.count - 1
+                }
+                self.draft = nil
+            }
+        default: break
         }
         selection = validSelection
         gesture = nil
@@ -362,7 +415,8 @@ final class CaptureSession {
     func activate(_ mode: CaptureMode) {
         hintOverride = nil
         marks.removeAll()
-        redoStack.removeAll()
+        undoHistory.removeAll()
+        redoHistory.removeAll()
         selectedMarkIndex = nil
         draft = nil
         tool = nil
@@ -373,19 +427,6 @@ final class CaptureSession {
         pinnedWindow = false
         hover(at: hoverPoint)
         onChange()
-    }
-
-    private func constrainSquare(from start: CGPoint, to end: CGPoint) -> CGPoint {
-        let dx = end.x - start.x, dy = end.y - start.y
-        let side = max(abs(dx), abs(dy))
-        return CGPoint(x: start.x + (dx < 0 ? -side : side), y: start.y + (dy < 0 ? -side : side))
-    }
-
-    private func constrainAngle(from start: CGPoint, to end: CGPoint) -> CGPoint {
-        let dx = end.x - start.x, dy = end.y - start.y
-        let dist = hypot(dx, dy)
-        let snapped = (atan2(dy, dx) / (.pi / 4)).rounded() * (.pi / 4)
-        return CGPoint(x: start.x + cos(snapped) * dist, y: start.y + sin(snapped) * dist)
     }
 
     private func delta(from a: CGPoint, to b: CGPoint) -> CGPoint {

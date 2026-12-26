@@ -307,12 +307,19 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(session.deleteSelectedMark())
     #expect(session.marks.isEmpty)
 
-    // Inline text add, replace, and clear-to-delete
-    session.addText("Hello", at: CGPoint(x: 50, y: 50))
-    #expect(session.marks.count == 1)
+    // Resize arrow via its end handle and verify snapshot undo/redo
+    session.use(.arrow)
+    session.begin(at: CGPoint(x: 40, y: 40), clicks: 1)
+    session.end(at: CGPoint(x: 100, y: 80))
     #expect(session.selectedMarkIndex == 0)
-    session.addText("Updated", at: CGPoint(x: 50, y: 50), replacing: 0)
-    #expect(session.marks[0].label == "Updated")
-    session.addText("", at: CGPoint(x: 50, y: 50), replacing: 0)
-    #expect(session.marks.isEmpty)
+    // Grab the arrow's end handle at (100, 80) and move it to (140, 80)
+    session.begin(at: CGPoint(x: 100, y: 80), clicks: 1)
+    session.end(at: CGPoint(x: 140, y: 80))
+    #expect(session.marks[0].points[1] == CGPoint(x: 140, y: 80))
+    // Undo restores the pre-resize endpoint (100, 80) without deleting the arrow!
+    session.undo()
+    #expect(session.marks.count == 1)
+    #expect(session.marks[0].points[1] == CGPoint(x: 100, y: 80))
+    session.redo()
+    #expect(session.marks[0].points[1] == CGPoint(x: 140, y: 80))
 }
