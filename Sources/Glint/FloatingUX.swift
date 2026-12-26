@@ -78,24 +78,19 @@ private final class PinContentView: NSView {
     var onSave: () -> Void = {}
     var onZoom: (CGFloat) -> Void = { _ in }
 
-    private let imageView = NSImageView()
+    private let image: CGImage
     private let controls = NSView()
     private var tracking: NSTrackingArea?
     override var isFlipped: Bool { true }
 
     init(image: CGImage, size: CGSize) {
+        self.image = image
         super.init(frame: CGRect(origin: .zero, size: size))
         wantsLayer = true
         layer?.cornerRadius = 10
         layer?.masksToBounds = true
         layer?.borderWidth = 1
         layer?.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
-
-        imageView.image = NSImage(cgImage: image, size: size)
-        imageView.imageScaling = .scaleProportionallyUpOrDown
-        imageView.frame = bounds
-        imageView.autoresizingMask = [.width, .height]
-        addSubview(imageView)
 
         controls.frame = CGRect(x: size.width - 66, y: 8, width: 58, height: 26)
         controls.autoresizingMask = [.minXMargin, .maxYMargin]
@@ -111,6 +106,12 @@ private final class PinContentView: NSView {
         controls.addSubview(closeBtn)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.interpolationQuality = .high
+        drawTopDown(image, in: ctx, rect: bounds)
+    }
 
     private func makeChip(symbol name: String, hint: String, x: CGFloat, action: Selector) -> NSButton {
         let btn = NSButton(image: symbol(name, hint, size: 11, weight: .semibold) ?? NSImage(),
@@ -131,8 +132,14 @@ private final class PinContentView: NSView {
         tracking = area
     }
 
-    override func mouseEntered(with event: NSEvent) { controls.animator().alphaValue = 1 }
-    override func mouseExited(with event: NSEvent) { controls.animator().alphaValue = 0 }
+    override func mouseEntered(with event: NSEvent) {
+        controls.animator().alphaValue = 1
+        NSCursor.openHand.set()
+    }
+    override func mouseExited(with event: NSEvent) {
+        controls.animator().alphaValue = 0
+        NSCursor.arrow.set()
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -143,7 +150,9 @@ private final class PinContentView: NSView {
             return
         }
         if event.clickCount == 2 { onClose(); return }
+        NSCursor.closedHand.push()
         window?.performDrag(with: event)
+        NSCursor.pop()
     }
 
     override func scrollWheel(with event: NSEvent) {
