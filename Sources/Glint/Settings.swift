@@ -6,6 +6,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private enum L { static let w: CGFloat = 524, h: CGFloat = 492, m: CGFloat = 22, inner: CGFloat = 480 }
     let window: NSWindow, content: NSView, preferences: Preferences
     var register: (Shortcut, ShortcutAction) -> Bool = { _, _ in false }
+    var onClearShortcut: (ShortcutAction) -> Void = { _ in }
+    var onShowGuide: () -> Void = {}
     var failed: Set<ShortcutAction> = []
 
     private let permissionCheck: () -> Bool
@@ -50,9 +52,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         // 2. 2-Up Bento Shortcut Cards
         let cardW = (L.inner - 12) / 2
         for (i, (act, icon, desc)) in [(.capture, "crop", "框选、标注与录屏"), (.display, "viewfinder", "一键截取当前屏幕")].enumerated() as EnumeratedSequence<[(ShortcutAction, String, String)]> {
-            let c = ShortcutBentoCard(title: act.title, subtitle: desc, symbol: icon, shortcut: preferences.shortcut(act).display)
+            let c = ShortcutBentoCard(title: act.title, subtitle: desc, symbol: icon, shortcut: preferences.activeShortcut(act)?.display)
             c.frame = CGRect(x: L.m + CGFloat(i) * (cardW + 12), y: 92, width: cardW, height: 92)
-            c.onRecord = { [weak self] in self?.startRecording(act) }; c.onReset = { [weak self] in self?.resetShortcut(act) }
+            c.onRecord = { [weak self] in self?.startRecording(act) }
+            c.onReset = { [weak self] in self?.resetShortcut(act) }
+            c.onClear = { [weak self] in self?.clearShortcut(act) }
             content.addSubview(c); cards[act] = c
         }
 
@@ -102,11 +106,17 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         loginApproval.frame = CGRect(x: loginSwitch.frame.minX - 88, y: ly + 15, width: 78, height: 26); sysCard.addSubview(loginApproval)
         loginStatus.frame = CGRect(x: 240, y: ly + 20, width: loginApproval.frame.minX - 248, height: 16); loginStatus.lineBreakMode = .byTruncatingTail; sysCard.addSubview(loginStatus)
 
-        // 5. Footer
+        // 5. Footer (Privacy + Guide Link + Version)
         if let sh = symbol("lock.shield", "", size: 11, weight: .medium) {
             let v = NSImageView(image: sh); v.contentTintColor = .secondaryLabelColor; v.frame = CGRect(x: L.m + 2, y: 462, width: 13, height: 13); content.addSubview(v)
         }
-        content.addSubview(makeLabel("100% 本地离线运行 · 无网络请求", size: 11, color: .secondaryLabelColor, frame: CGRect(x: L.m + 19, y: 460, width: 240, height: 16)))
+        content.addSubview(makeLabel("100% 本地离线", size: 11, color: .secondaryLabelColor, frame: CGRect(x: L.m + 19, y: 460, width: 88, height: 16)))
+
+        let guideLink = ActionPillButton(title: "新手引导", symbol: "sparkles", style: .ghost, target: self, action: #selector(openGuide))
+        guideLink.fontSize = 11; guideLink.cornerRadius = 6
+        guideLink.frame = CGRect(x: L.m + 106, y: 456, width: 76, height: 22)
+        content.addSubview(guideLink)
+
         content.addSubview(makeLabel("Glint \(Self.appVersion) (Build \(Self.appBuild))", size: 11, color: .secondaryLabelColor, align: .right, mono: true, frame: CGRect(x: L.w - L.m - 170, y: 460, width: 170, height: 16)))
 
         refreshAccent(); refreshShortcuts(); permBtn.granted = permissionCheck(); refreshLogin(); updateExample(persist: false); refreshDirectory(); window.center()
@@ -117,35 +127,47 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     func windowDidResignKey(_ n: Notification) { stopRecording() }
     func windowDidBecomeKey(_ n: Notification) { refreshLogin(); permBtn.granted = permissionCheck() }
     @objc private func openPerm() { if !permissionCheck() { openScreenPermissionSettings() } }
+    @objc private func openGuide() { onShowGuide() }
 
     private func refreshShortcuts() {
         for a in ShortcutAction.allCases {
-            let cur = preferences.shortcut(a)
-            cards[a]?.update(shortcut: cur.display, recording: recording == a, canReset: !cur.matches(a.defaultKey), hint: failed.contains(a) ? "快捷键已被占用" : nil)
+            let cur = preferences.activeShortcut(a)
+            let canReset = cur.map { !$0.matches(a.defaultKey) } ?? true
+            cards[a]?.update(shortcut: cur?.display, recording: recording == a, canReset: canReset,
+                             hint: failed.contains(a) ? "快捷键已被占用" : nil)
         }
+    }
+
+    private func clearShortcut(_ a: ShortcutAction) {
+        stopRecording()
+        preferences.clearShortcut(for: a)
+        failed.remove(a)
+        onClearShortcut(a)
+        refreshShortcuts()
     }
 
     private func resetShortcut(_ a: ShortcutAction) {
         stopRecording()
         if register(a.defaultKey, a) { failed.remove(a); refreshShortcuts() }
-        else { cards[a]?.update(shortcut: preferences.shortcut(a).display, recording: false, canReset: true, hint: "默认键被占用") }
+        else { cards[a]?.update(shortcut: preferences.activeShortcut(a)?.display, recording: false, canReset: true, hint: "默认键被占用") }
     }
 
     private func startRecording(_ a: ShortcutAction) {
         stopRecording(); recording = a
-        cards[a]?.update(shortcut: preferences.shortcut(a).display, recording: true, canReset: false, hint: "按下新组合 · Esc 取消")
+        cards[a]?.update(shortcut: preferences.activeShortcut(a)?.display, recording: true, canReset: false, hint: "按下组合 · ⌫ 清除 · Esc 取消")
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self, self.recording != nil, e.window == self.window else { return e }
             if e.keyCode == 53 { self.stopRecording() }
+            else if e.keyCode == 51 || e.keyCode == 117 { self.clearShortcut(a) }
             else if let k = Shortcut(event: e) { self.receive(k) }
-            else { self.cards[a]?.update(shortcut: self.preferences.shortcut(a).display, recording: true, canReset: false, hint: "需含 ⌘ / ⌥ / ⌃") }
+            else { self.cards[a]?.update(shortcut: self.preferences.activeShortcut(a)?.display, recording: true, canReset: false, hint: "需含 ⌘ / ⌥ / ⌃") }
             return nil
         }
     }
 
     func receive(_ key: Shortcut) {
         guard let a = recording else { return }
-        guard register(key, a) else { cards[a]?.update(shortcut: preferences.shortcut(a).display, recording: true, canReset: false, hint: "已被占用，请换一个"); return }
+        guard register(key, a) else { cards[a]?.update(shortcut: preferences.activeShortcut(a)?.display, recording: true, canReset: false, hint: "已被占用，请换一个"); return }
         failed.remove(a); stopRecording()
     }
 
@@ -244,30 +266,48 @@ private final class InputWellView: NSView {
 
 private final class ShortcutBentoCard: HoverView {
     let titleText: String, subtitleText: String, iconName: String
-    var onRecord: () -> Void = {}, onReset: () -> Void = {}
-    private var shortcutValue: String, isRecording = false, hintText: String?, keycaps: KeycapRow?
-    private let resetBtn = NSButton()
+    var onRecord: () -> Void = {}, onReset: () -> Void = {}, onClear: () -> Void = {}
+    private var shortcutValue: String?, isRecording = false, hintText: String?, keycaps: KeycapRow?
+    private let resetBtn = NSButton(), clearBtn = NSButton()
 
-    init(title: String, subtitle: String, symbol: String, shortcut: String) {
+    init(title: String, subtitle: String, symbol: String, shortcut: String?) {
         titleText = title; subtitleText = subtitle; iconName = symbol; shortcutValue = shortcut
         super.init(frame: .zero); wantsLayer = true; layer?.masksToBounds = false
         resetBtn.image = Glint.symbol("arrow.counterclockwise", "恢复默认", size: 11, weight: .medium)
         resetBtn.isBordered = false; resetBtn.contentTintColor = .secondaryLabelColor; resetBtn.target = self; resetBtn.action = #selector(triggerReset)
-        resetBtn.toolTip = "恢复默认快捷键"; resetBtn.isHidden = true; addSubview(resetBtn); rebuildKeycaps()
+        resetBtn.toolTip = "恢复默认快捷键"; resetBtn.isHidden = true; addSubview(resetBtn)
+        clearBtn.image = Glint.symbol("xmark.circle.fill", "清除快捷键", size: 12, weight: .medium)
+        clearBtn.isBordered = false; clearBtn.contentTintColor = .tertiaryLabelColor; clearBtn.target = self; clearBtn.action = #selector(triggerClear)
+        clearBtn.toolTip = "不设置快捷键"; clearBtn.isHidden = true; addSubview(clearBtn)
+        rebuildKeycaps()
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(shortcut: String, recording: Bool, canReset: Bool, hint: String?) {
-        shortcutValue = shortcut; isRecording = recording; hintText = hint; resetBtn.isHidden = !canReset || recording
+    func update(shortcut: String?, recording: Bool, canReset: Bool, hint: String?) {
+        shortcutValue = shortcut; isRecording = recording; hintText = hint
+        resetBtn.isHidden = !canReset || recording
+        clearBtn.isHidden = shortcut == nil || recording || !hover
         rebuildKeycaps(); needsDisplay = true
     }
     private func rebuildKeycaps() {
-        keycaps?.removeFromSuperview(); guard !isRecording else { keycaps = nil; return }
+        keycaps?.removeFromSuperview()
+        guard !isRecording, let shortcutValue else { keycaps = nil; return }
         let r = KeycapRow(shortcut: shortcutValue, height: 25, fontSize: 12); r.frame.origin = CGPoint(x: 14, y: 54); addSubview(r); keycaps = r
     }
-    override func layout() { super.layout(); resetBtn.frame = CGRect(x: bounds.width - 30, y: 10, width: 20, height: 20) }
-    override func mouseDown(with e: NSEvent) { if !resetBtn.isHidden && resetBtn.frame.contains(convert(e.locationInWindow, from: nil)) { return }; onRecord() }
+    override func layout() {
+        super.layout()
+        resetBtn.frame = CGRect(x: bounds.width - 28, y: 10, width: 18, height: 18)
+        clearBtn.frame = CGRect(x: resetBtn.isHidden ? bounds.width - 28 : bounds.width - 48, y: 10, width: 18, height: 18)
+    }
+    override func mouseEntered(with e: NSEvent) { super.mouseEntered(with: e); clearBtn.isHidden = shortcutValue == nil || isRecording; layout() }
+    override func mouseExited(with e: NSEvent) { super.mouseExited(with: e); clearBtn.isHidden = true }
+    override func mouseDown(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        if (!resetBtn.isHidden && resetBtn.frame.contains(p)) || (!clearBtn.isHidden && clearBtn.frame.contains(p)) { return }
+        onRecord()
+    }
     @objc private func triggerReset() { onReset() }
+    @objc private func triggerClear() { onClear() }
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = GlintTheme.isDark(effectiveAppearance), s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 12), accent = dark ? frameBlue : glintBlue
@@ -287,9 +327,17 @@ private final class ShortcutBentoCard: HoverView {
         ((hintText ?? subtitleText) as NSString).draw(at: CGPoint(x: 14, y: 34), withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: hintText != nil ? (isRecording ? accent : glintRed) : .secondaryLabelColor])
         if isRecording {
             ("按下快捷键…" as NSString).draw(at: CGPoint(x: 14, y: 58), withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: accent])
-        } else if hover {
+        } else if shortcutValue == nil {
+            let pill = rounded(CGRect(x: 14, y: 54, width: 54, height: 24), 6)
+            GlintTheme.controlFill.setFill(); pill.fill()
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
+            let sz = ("未设置" as NSString).size(withAttributes: attrs)
+            ("未设置" as NSString).draw(at: CGPoint(x: 14 + (54 - sz.width) / 2, y: 54 + (24 - sz.height) / 2), withAttributes: attrs)
+        }
+        if !isRecording && hover {
+            let txt = shortcutValue == nil ? "点击设置" : "点击修改"
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: NSColor.secondaryLabelColor]
-            ("点击修改" as NSString).draw(at: CGPoint(x: bounds.width - 14 - ("点击修改" as NSString).size(withAttributes: attrs).width, y: 60), withAttributes: attrs)
+            (txt as NSString).draw(at: CGPoint(x: bounds.width - 14 - (txt as NSString).size(withAttributes: attrs).width, y: 60), withAttributes: attrs)
         }
     }
 }

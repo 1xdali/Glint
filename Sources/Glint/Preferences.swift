@@ -56,6 +56,10 @@ final class ShortcutRegistry {
         if let handler { RemoveEventHandler(handler) }
     }
 
+    func unregister(_ action: ShortcutAction) {
+        if let old = registered.removeValue(forKey: action) { UnregisterEventHotKey(old.1) }
+    }
+
     func register(_ shortcut: Shortcut, for action: ShortcutAction) -> Bool {
         if registered[action]?.0.matches(shortcut) == true { return true }
         guard handler != nil, !registered.values.contains(where: { $0.0.matches(shortcut) }) else { return false }
@@ -115,7 +119,16 @@ final class Preferences {
     func shortcut(_ action: ShortcutAction) -> Shortcut {
         defaults.data(forKey: "shortcut-\(action.rawValue)").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? action.defaultKey
     }
-    func setShortcut(_ v: Shortcut, for action: ShortcutAction) { defaults.set(try? JSONEncoder().encode(v), forKey: "shortcut-\(action.rawValue)") }
+    func activeShortcut(_ action: ShortcutAction) -> Shortcut? {
+        defaults.bool(forKey: "shortcut-cleared-\(action.rawValue)") ? nil : shortcut(action)
+    }
+    func setShortcut(_ v: Shortcut, for action: ShortcutAction) {
+        defaults.set(false, forKey: "shortcut-cleared-\(action.rawValue)")
+        defaults.set(try? JSONEncoder().encode(v), forKey: "shortcut-\(action.rawValue)")
+    }
+    func clearShortcut(for action: ShortcutAction) {
+        defaults.set(true, forKey: "shortcut-cleared-\(action.rawValue)")
+    }
     var directory: URL? {
         get { defaults.string(forKey: "save-directory").map { URL(fileURLWithPath: $0, isDirectory: true) } }
         set { defaults.set(newValue?.path, forKey: "save-directory") }

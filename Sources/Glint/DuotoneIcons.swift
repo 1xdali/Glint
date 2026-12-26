@@ -120,11 +120,18 @@ enum DuotoneIcons {
             ctx.addArc(center: CGPoint(x: 10, y: 10.6), radius: 6.2, startAngle: -.pi * 0.28, endAngle: .pi * 1.28, clockwise: false)
             ctx.move(to: CGPoint(x: 10, y: 3.2)); ctx.addLine(to: CGPoint(x: 10, y: 9.4)); ctx.strokePath()
         case "paintpalette":
-            let r = CGRect(x: 2.75, y: 2.75, width: 14.5, height: 14.5); ctx.fillEllipse(in: r); ctx.strokeEllipse(in: r)
+            // Sleek Duotone Pantone / macOS color swatch fan (3 crisp fanned swatch cards + pivot)
+            let back = CGMutablePath()
+            back.move(to: CGPoint(x: 9.2, y: 15.6)); back.addLine(to: CGPoint(x: 15.2, y: 9.6))
+            back.addLine(to: CGPoint(x: 17.4, y: 11.8)); back.addLine(to: CGPoint(x: 11.4, y: 17.0)); back.closeSubpath()
+            ctx.addPath(back); ctx.fillPath(); ctx.addPath(back); ctx.strokePath()
+            let mid = CGMutablePath()
+            mid.move(to: CGPoint(x: 8.6, y: 14.8)); mid.addLine(to: CGPoint(x: 11.8, y: 4.8))
+            mid.addLine(to: CGPoint(x: 15.6, y: 6.2)); mid.addLine(to: CGPoint(x: 11.6, y: 15.8)); mid.closeSubpath()
+            ctx.addPath(mid); ctx.fillPath(); ctx.addPath(mid); ctx.strokePath()
+            rr(3.4, 3.4, 6.4, 13.6, 1.8)
             ctx.setFillColor(primary.cgColor)
-            for (x, y, d) in [(7.2, 7.6, 2.4), (12.6, 7.4, 2.4), (7.6, 12.6, 2.4), (12.7, 12.7, 2.6)] as [(CGFloat, CGFloat, CGFloat)] {
-                ctx.fillEllipse(in: CGRect(x: x - d / 2, y: y - d / 2, width: d, height: d))
-            }
+            ctx.fillEllipse(in: CGRect(x: 5.5, y: 13.2, width: 2.2, height: 2.2))
         case "trash":
             rr(5.2, 6.2, 9.6, 10.4, 1.8)
             seg([(3.6, 6.2), (16.4, 6.2), (8.4, 9.2), (8.4, 13.4), (11.6, 9.2), (11.6, 13.4)])

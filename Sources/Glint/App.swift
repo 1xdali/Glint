@@ -31,11 +31,13 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         menu.onSettings = { [weak self] in self?.showSettings() }
         menu.onQuit = { NSApp.terminate(nil) }
 
-        for a in ShortcutAction.allCases where !registry.register(preferences.shortcut(a), for: a) { conflicts.insert(a) }
+        for a in ShortcutAction.allCases {
+            if let key = preferences.activeShortcut(a), !registry.register(key, for: a) { conflicts.insert(a) }
+        }
         registry.onAction = { [weak self] a in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.settings?.recording != nil { self.settings?.receive(self.preferences.shortcut(a)) }
+                if self.settings?.recording != nil, let key = self.preferences.activeShortcut(a) { self.settings?.receive(key) }
                 else { self.start(a) }
             }
         }
@@ -56,21 +58,30 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 
     @objc private func showSettings() {
-        conflicts = Set(conflicts.filter { !registry.register(preferences.shortcut($0), for: $0) }); refreshMenu()
+        conflicts = Set(conflicts.filter {
+            guard let key = preferences.activeShortcut($0) else { return false }
+            return !registry.register(key, for: $0)
+        }); refreshMenu()
         if settings == nil {
             let c = SettingsController(preferences: preferences)
             c.register = { [weak self] k, a in
                 guard let self, self.registry.register(k, for: a) else { return false }
                 self.preferences.setShortcut(k, for: a); self.conflicts.remove(a); self.refreshMenu(); return true
             }
+            c.onClearShortcut = { [weak self] a in
+                guard let self else { return }
+                self.registry.unregister(a); self.conflicts.remove(a); self.refreshMenu()
+            }
+            c.onShowGuide = { [weak self] in self?.showGuide() }
             settings = c
         }
         settings?.failed = conflicts; settings?.show()
     }
 
     private func refreshMenu() {
-        menu.apply(preferences.shortcut(.capture), conflicted: conflicts.contains(.capture))
-        status?.button?.toolTip = conflicts.isEmpty ? "Glint  \(preferences.shortcut(.capture).display)" : "Glint · 快捷键冲突"
+        let capKey = preferences.activeShortcut(.capture)
+        menu.apply(capKey, conflicted: conflicts.contains(.capture))
+        status?.button?.toolTip = conflicts.isEmpty ? (capKey.map { "Glint  \($0.display)" } ?? "Glint") : "Glint · 快捷键冲突"
     }
 
     private func start(_ action: ShortcutAction) {
@@ -290,7 +301,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     }
 
     private func showGuide() {
-        let c = Welcome(shortcut: preferences.shortcut(.capture).display) { [weak self] tryCap in
+        let c = Welcome(shortcut: preferences.activeShortcut(.capture)?.display) { [weak self] tryCap in
             UserDefaults.standard.set(true, forKey: "welcome-v2-complete"); self?.guide?.window.close(); if tryCap { self?.start(.capture) }
         }
         guide = c; NSApp.activate(ignoringOtherApps: true); c.window.makeKeyAndOrderFront(nil)

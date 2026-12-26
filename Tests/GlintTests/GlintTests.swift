@@ -142,6 +142,10 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(reloaded.directory?.lastPathComponent == "glint-tests")
     #expect(reloaded.rule == "Snap {date}")
     #expect(reloaded.accent == .emerald)
+    reloaded.clearShortcut(for: .capture)
+    #expect(Preferences(defaults).activeShortcut(.capture) == nil)
+    reloaded.setShortcut(capture, for: .capture)
+    #expect(Preferences(defaults).activeShortcut(.capture) == capture)
 }
 
 @Test @MainActor func visionReadsChineseAndEnglishFromGeneratedPixels() async throws {

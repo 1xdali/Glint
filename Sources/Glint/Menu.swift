@@ -16,10 +16,17 @@ final class CaptureMenu: NSObject {
         add(NSMenuItem(title: "退出 Glint", action: #selector(quit), keyEquivalent: "q"), "power")
     }
 
-    func apply(_ s: Shortcut, conflicted: Bool) {
-        shortcutText = conflicted ? "" : s.display
-        captureItem.toolTip = conflicted ? "快捷键已被占用，可在设置中更换。" : nil
-        captureItem.keyEquivalent = conflicted ? "" : eq(s.label)
+    func apply(_ s: Shortcut?, conflicted: Bool) {
+        guard let s, !conflicted else {
+            shortcutText = ""
+            captureItem.toolTip = conflicted ? "快捷键已被占用，可在设置中更换。" : nil
+            captureItem.keyEquivalent = ""
+            captureItem.keyEquivalentModifierMask = []
+            return
+        }
+        shortcutText = s.display
+        captureItem.toolTip = nil
+        captureItem.keyEquivalent = eq(s.label)
         var f: NSEvent.ModifierFlags = []
         if s.modifiers & UInt32(cmdKey) != 0 { f.insert(.command) }; if s.modifiers & UInt32(shiftKey) != 0 { f.insert(.shift) }
         if s.modifiers & UInt32(optionKey) != 0 { f.insert(.option) }; if s.modifiers & UInt32(controlKey) != 0 { f.insert(.control) }
