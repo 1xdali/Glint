@@ -137,6 +137,10 @@ final class Preferences {
         get { defaults.string(forKey: "filename-rule") ?? Self.defaultRule }
         set { let v = newValue.trimmingCharacters(in: .whitespacesAndNewlines); defaults.set(v.isEmpty ? Self.defaultRule : v, forKey: "filename-rule") }
     }
+    var copyAndSave: Bool {
+        get { defaults.bool(forKey: "copy-and-save") }
+        set { defaults.set(newValue, forKey: "copy-and-save") }
+    }
 }
 
 enum PNGFiles {

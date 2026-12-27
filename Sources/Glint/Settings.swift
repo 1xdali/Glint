@@ -3,7 +3,7 @@ import ServiceManagement
 
 @MainActor
 final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
-    private enum L { static let w: CGFloat = 524, h: CGFloat = 492, m: CGFloat = 22, inner: CGFloat = 480 }
+    private enum L { static let w: CGFloat = 524, h: CGFloat = 548, m: CGFloat = 22, inner: CGFloat = 480 }
     let window: NSWindow, content: NSView, preferences: Preferences
     var register: (Shortcut, ShortcutAction) -> Bool = { _, _ in false }
     var onClearShortcut: (ShortcutAction) -> Void = { _ in }
@@ -18,6 +18,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private var resetDir = NSButton(), ruleField = NSTextField()
     private var dateChip = MiniTokenChip(title: "{date}"), timeChip = MiniTokenChip(title: "{time}")
     private var example = makeLabel("", size: 10.5, color: .secondaryLabelColor, mono: true)
+    private let copySaveSwitch = NSSwitch()
+    private let copySaveSub = makeLabel("", size: 11, color: .secondaryLabelColor)
     private let accentSub = makeLabel("", size: 11, color: .secondaryLabelColor)
     private var accentBtns: [AccentJewelButton] = []
     private let loginSwitch = NSSwitch(), loginStatus = makeLabel("", size: 11, color: .secondaryLabelColor, align: .right)
@@ -61,7 +63,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         }
 
         // 3. Storage & Naming Card
-        let sCard = CraftCardView(frame: CGRect(x: L.m, y: 196, width: L.inner, height: 126)); content.addSubview(sCard)
+        let sCard = CraftCardView(frame: CGRect(x: L.m, y: 196, width: L.inner, height: 182)); content.addSubview(sCard)
         sCard.addSubview(DuotoneIconView(name: "folder", frame: CGRect(x: 16, y: 17, width: 18, height: 18)))
         sCard.addSubview(makeLabel("保存位置", size: 13, weight: .medium, frame: CGRect(x: 42, y: 16, width: 68, height: 18)))
         dirPath.lineBreakMode = .byTruncatingMiddle; sCard.addSubview(dirPath)
@@ -83,8 +85,21 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         dateChip.target = self; dateChip.action = #selector(insDate); dateChip.frame = CGRect(x: timeChip.frame.minX - 54, y: 97, width: 48, height: 19); sCard.addSubview(dateChip)
         example.lineBreakMode = .byTruncatingMiddle; example.frame = CGRect(x: 122, y: 99, width: dateChip.frame.minX - 130, height: 15); sCard.addSubview(example)
 
+        // Row C: Copy & Save toggle
+        sCard.addSubview(HairlineView(frame: CGRect(x: 16, y: 126, width: L.inner - 32, height: 1)))
+        let csy: CGFloat = 126
+        sCard.addSubview(DuotoneIconView(name: "arrow.down.to.line", frame: CGRect(x: 16, y: csy + 19, width: 18, height: 18)))
+        sCard.addSubview(makeLabel("复制时同时保存", size: 13, weight: .medium, frame: CGRect(x: 42, y: csy + 11, width: 140, height: 17)))
+        copySaveSub.frame = CGRect(x: 42, y: csy + 30, width: 340, height: 15); sCard.addSubview(copySaveSub)
+        copySaveSwitch.controlSize = .small; copySaveSwitch.sizeToFit()
+        copySaveSwitch.setFrameOrigin(CGPoint(x: L.inner - 16 - copySaveSwitch.frame.width, y: csy + (56 - copySaveSwitch.frame.height) / 2))
+        copySaveSwitch.state = preferences.copyAndSave ? .on : .off
+        copySaveSwitch.target = self; copySaveSwitch.action = #selector(toggleCopySave)
+        copySaveSwitch.setAccessibilityLabel("复制时同时保存 PNG")
+        sCard.addSubview(copySaveSwitch)
+
         // 4. Appearance & Launch Card
-        let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 334, width: L.inner, height: 112)); content.addSubview(sysCard)
+        let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 390, width: L.inner, height: 112)); content.addSubview(sysCard)
         sysCard.addSubview(DuotoneIconView(name: "paintpalette", tinted: true, frame: CGRect(x: 16, y: 19, width: 18, height: 18)))
         sysCard.addSubview(makeLabel("主题色", size: 13, weight: .medium, frame: CGRect(x: 42, y: 11, width: 100, height: 17)))
         accentSub.frame = CGRect(x: 42, y: 30, width: 220, height: 15); sysCard.addSubview(accentSub)
@@ -108,16 +123,16 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 
         // 5. Laser-aligned Footer (Privacy · Guide Link · Version)
         if let sh = symbol("lock.shield", "", size: 11, weight: .medium) {
-            let v = NSImageView(image: sh); v.contentTintColor = .secondaryLabelColor; v.frame = CGRect(x: L.m + 2, y: 461.5, width: 13, height: 13); content.addSubview(v)
+            let v = NSImageView(image: sh); v.contentTintColor = .secondaryLabelColor; v.frame = CGRect(x: L.m + 2, y: 517.5, width: 13, height: 13); content.addSubview(v)
         }
-        content.addSubview(makeLabel("100% 本地离线", size: 11, color: .secondaryLabelColor, frame: CGRect(x: L.m + 18, y: 460, width: 82, height: 16)))
-        content.addSubview(makeLabel("·", size: 11, weight: .semibold, color: .tertiaryLabelColor, align: .center, frame: CGRect(x: L.m + 98, y: 460, width: 12, height: 16)))
+        content.addSubview(makeLabel("100% 本地离线", size: 11, color: .secondaryLabelColor, frame: CGRect(x: L.m + 18, y: 516, width: 82, height: 16)))
+        content.addSubview(makeLabel("·", size: 11, weight: .semibold, color: .tertiaryLabelColor, align: .center, frame: CGRect(x: L.m + 98, y: 516, width: 12, height: 16)))
 
         let guideLink = FooterLinkButton(title: "新手引导", target: self, action: #selector(openGuide))
-        guideLink.frame = CGRect(x: L.m + 110, y: 457, width: 68, height: 22)
+        guideLink.frame = CGRect(x: L.m + 110, y: 513, width: 68, height: 22)
         content.addSubview(guideLink)
 
-        content.addSubview(makeLabel("Glint \(Self.appVersion) (Build \(Self.appBuild))", size: 11, color: .secondaryLabelColor, align: .right, mono: true, frame: CGRect(x: L.w - L.m - 170, y: 460, width: 170, height: 16)))
+        content.addSubview(makeLabel("Glint \(Self.appVersion) (Build \(Self.appBuild))", size: 11, color: .secondaryLabelColor, align: .right, mono: true, frame: CGRect(x: L.w - L.m - 170, y: 516, width: 170, height: 16)))
 
         refreshAccent(); refreshShortcuts(); permBtn.granted = permissionCheck(); refreshLogin(); updateExample(persist: false); refreshDirectory(); window.center()
     }
@@ -212,11 +227,16 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         updateExample(persist: true)
     }
 
+    @objc private func toggleCopySave() {
+        preferences.copyAndSave = copySaveSwitch.state == .on
+    }
+
     func refreshDirectory() {
         let d = preferences.directory
         dirPath.stringValue = d.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "每次询问"
         dirPath.toolTip = d?.path; dirPath.setAccessibilityValue(d?.path ?? "每次询问"); resetDir.isHidden = d == nil
         dirPath.frame = CGRect(x: 114, y: 17, width: max(40, (d == nil ? dirChoose.frame.minX - 10 : resetDir.frame.minX - 6) - 114), height: 17)
+        copySaveSub.stringValue = d == nil ? "复制截图时同步保存 PNG 到桌面" : "复制截图时同步保存 PNG 到上述保存位置"
     }
     @objc private func chooseDir() {
         let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true; p.prompt = "选取"; p.directoryURL = preferences.directory

@@ -409,10 +409,18 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 if p.runModal() == .OK, let u = p.url { _ = try PNGFiles.save(data, in: u.deletingLastPathComponent(), stem: u.deletingPathExtension().lastPathComponent) }
                 else { return false }
             }
+            showToast("已保存 PNG")
         } else {
             NSPasteboard.general.clearContents(); guard NSPasteboard.general.setData(data, forType: .png) else { throw CaptureError.output }
+            if preferences.copyAndSave,
+               let dir = preferences.directory ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first {
+                _ = try PNGFiles.save(data, in: dir, stem: PNGFiles.stem(rule: preferences.rule))
+                showToast("已复制并保存 PNG")
+            } else {
+                showToast("已复制到剪贴板")
+            }
         }
-        showToast(save ? "已保存 PNG" : "已复制到剪贴板"); return true
+        return true
     }
 
     private func showToast(_ msg: String) { toast?.dismiss(); let h = ToastHUD(message: msg); h.show(); toast = h }
