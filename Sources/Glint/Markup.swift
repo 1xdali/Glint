@@ -149,11 +149,9 @@ struct Mark {
             if tool == .number {
                 let d = max(24, 20 + width * 2.8)
                 let c = CGRect(x: a.x - d / 2, y: a.y - d / 2, width: d, height: d)
-                ctx.saveGState()
-                ctx.setShadow(offset: CGSize(width: 0, height: 2), blur: 5, color: NSColor.black.withAlphaComponent(0.32).cgColor)
-                ctx.fillEllipse(in: c); ctx.restoreGState()
-                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.92).cgColor); ctx.setLineWidth(1.8)
-                ctx.strokeEllipse(in: c.insetBy(dx: 0.9, dy: 0.9))
+                ctx.fillEllipse(in: c)
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.92).cgColor); ctx.setLineWidth(1.6)
+                ctx.strokeEllipse(in: c.insetBy(dx: 0.8, dy: 0.8))
                 let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: d * 0.52, weight: .bold), .foregroundColor: NSColor.white]
                 let sz = (label as NSString).size(withAttributes: attrs)
                 (label as NSString).draw(at: CGPoint(x: a.x - sz.width / 2, y: a.y - sz.height / 2), withAttributes: attrs)
@@ -162,9 +160,7 @@ struct Mark {
                 let contrast: NSColor = color.isLight ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 1) : .white
                 switch textStyle {
                 case .plain:
-                    let sh = NSShadow(); sh.shadowOffset = CGSize(width: 0, height: -1); sh.shadowBlurRadius = 2.5
-                    sh.shadowColor = NSColor.black.withAlphaComponent(0.32)
-                    (label as NSString).draw(at: a, withAttributes: [.font: font, .foregroundColor: color, .shadow: sh])
+                    (label as NSString).draw(at: a, withAttributes: [.font: font, .foregroundColor: color])
                 case .filled:
                     let r = (label as NSString).boundingRect(with: CGSize(width: 1200, height: 1200),
                                                              options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
