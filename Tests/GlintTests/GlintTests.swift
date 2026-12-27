@@ -124,6 +124,34 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(BoxHandle.hit(CGPoint(x: narrow.midX, y: narrow.midY), in: narrow) == nil)
 }
 
+@Test @MainActor func textPointSizeIsIndependentOfStrokeWidthAndSurvivesStyleEdits() {
+    let rect = CGRect(x: 0, y: 0, width: 400, height: 300)
+    let frame = ScreenFrame(rect: rect, image: bitmap(width: 400, height: 300))
+    let session = CaptureSession(screens: [frame], pointer: .zero)
+    let point = CGPoint(x: 100, y: 100)
+    session.selection = rect
+    session.use(.text)
+    session.setActiveThickness(6)
+    session.addText("Sample", at: point)
+    #expect(session.marks.first?.resolvedTextPointSize == 12)
+    let originalBounds = session.marks.first?.boundingBox
+    session.selectedMarkIndex = 0
+    session.setActiveTextPointSize(32)
+    session.setActiveColor(.blue)
+    session.setActiveTextStyle(.outlined)
+    #expect(session.marks.first?.resolvedTextPointSize == 32)
+    #expect((session.marks.first?.boundingBox.width ?? 0) > (originalBounds?.width ?? 0))
+    #expect(session.thickness == 6)
+    var reopenedIndex: Int?
+    session.onText = { _, index in reopenedIndex = index }
+    session.begin(at: point, clicks: 2)
+    #expect(reopenedIndex == 0)
+    #expect(session.textPointSize == 32)
+    #expect(session.textStyle == .outlined)
+    session.undo()
+    #expect(session.marks.first?.resolvedTextPointSize == 32)
+}
+
 @Test func windowAndDisplayModeSelectTheFrontWindowAndPointerDisplay() {
     let first = ScreenFrame(rect: CGRect(x: 0, y: 0, width: 160, height: 150),
                             image: bitmap(width: 160, height: 150))

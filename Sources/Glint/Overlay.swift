@@ -204,20 +204,21 @@ final class OverlayView: NSView, NSTextViewDelegate {
         finishText(commit: true)
         let ex = idx.flatMap { session.marks.indices.contains($0) ? session.marks[$0] : nil }
         let color = ex?.color ?? session.ink[.text] ?? MarkTool.text.defaultColor
-        let fs = MarkTool.textFontSize(for: ex?.width ?? session.thickness)
+        let fs = ex?.resolvedTextPointSize ?? session.textPointSize
         let ed = InlineTextEditor(color: color, fontSize: fs, style: ex?.textStyle ?? session.textStyle)
-        ed.delegate = self; if let ex { ed.string = ex.label }
+        ed.delegate = self
+        if let ex { ed.string = ex.label; ed.applyStyle(color: color, fontSize: fs, style: ex.textStyle) }
         let x = min(max(8, p.x - screen.rect.minX - 10), bounds.width - 36)
         let y = min(max(8, p.y - screen.rect.minY - 7), bounds.height - ceil(fs * 1.38) - 20)
         ed.frame = CGRect(x: x, y: y, width: 28, height: ceil(fs * 1.38) + 14)
         textEntry = (ed, CGPoint(x: x + 10 + screen.rect.minX, y: y + 7 + screen.rect.minY), idx)
-        addSubview(ed); resizeTextEditor(ed); window?.makeFirstResponder(ed); canvasLayerView.needsDisplay = true
+        addSubview(ed); resizeTextEditor(ed); window?.makeFirstResponder(ed); refresh()
     }
 
     private func syncLiveTextStyle() {
         guard let e = textEntry else { return }
         e.editor.applyStyle(color: session.ink[.text] ?? MarkTool.text.defaultColor,
-                            fontSize: MarkTool.textFontSize(for: session.thickness), style: session.textStyle)
+                            fontSize: session.textPointSize, style: session.textStyle)
         resizeTextEditor(e.editor); window?.makeFirstResponder(e.editor)
     }
 

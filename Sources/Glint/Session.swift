@@ -54,6 +54,7 @@ final class CaptureSession {
     var ink: [MarkTool: NSColor] = [:]
     var thickness: CGFloat = 3
     var textStyle: TextStyle = .plain
+    var textPointSize: CGFloat = 12
     var shelfOrigin: CGPoint?
     var onChange: () -> Void = {}, onCommit: (Bool) -> Void = { _ in }, onCancel: () -> Void = {}
     var onText: (CGPoint, Int?) -> Void = { _, _ in }, onPin: () -> Void = {}, onRecognize: () -> Void = {}
@@ -65,7 +66,7 @@ final class CaptureSession {
     var canRedo: Bool { !redoHistory.isEmpty }
     var sources: [ScreenFrame] { asset.map { [$0] } ?? screens }
     var validSelection: CGRect? { selection.flatMap { $0.width >= 4 && $0.height >= 4 ? $0 : nil } }
-    var optionsTool: MarkTool? { tool ?? selectedMarkIndex.flatMap { marks.indices.contains($0) ? marks[$0].tool : nil } }
+    var optionsTool: MarkTool? { selectedMarkIndex.flatMap { marks.indices.contains($0) ? marks[$0].tool : nil } ?? tool }
 
     var outputRect: CGRect? {
         if asset != nil { return validSelection }
@@ -91,11 +92,10 @@ final class CaptureSession {
     func use(_ t: MarkTool) { tool = tool == t ? nil : t; selectedMarkIndex = nil; onChange() }
 
     func setActiveColor(_ c: NSColor) {
-        if let tool { ink[tool] = c }
+        if let tool = optionsTool { ink[tool] = c }
         if let i = selectedMarkIndex, marks.indices.contains(i) {
-            snap(marks); let m = marks[i]
-            marks[i] = Mark(tool: m.tool, points: m.points, color: c, width: m.width, label: m.label, textStyle: m.textStyle)
-            ink[m.tool] = c
+            snap(marks)
+            marks[i].color = c
         }
         onChange()
     }
@@ -103,8 +103,8 @@ final class CaptureSession {
     func setActiveThickness(_ w: CGFloat) {
         thickness = w
         if let i = selectedMarkIndex, marks.indices.contains(i) {
-            snap(marks); let m = marks[i]
-            marks[i] = Mark(tool: m.tool, points: m.points, color: m.color, width: w, label: m.label, textStyle: m.textStyle)
+            snap(marks)
+            marks[i].width = w
         }
         onChange()
     }
@@ -112,8 +112,18 @@ final class CaptureSession {
     func setActiveTextStyle(_ s: TextStyle) {
         textStyle = s
         if let i = selectedMarkIndex, marks.indices.contains(i), marks[i].tool == .text {
-            snap(marks); let m = marks[i]
-            marks[i] = Mark(tool: m.tool, points: m.points, color: m.color, width: m.width, label: m.label, textStyle: s)
+            snap(marks)
+            marks[i].textStyle = s
+        }
+        onChange()
+    }
+
+    func setActiveTextPointSize(_ size: CGFloat) {
+        textPointSize = size
+        if let i = selectedMarkIndex, marks.indices.contains(i), marks[i].tool == .text,
+           marks[i].resolvedTextPointSize != size {
+            snap(marks)
+            marks[i].textPointSize = size
         }
         onChange()
     }
@@ -123,12 +133,12 @@ final class CaptureSession {
         if let idx, marks.indices.contains(idx) {
             let prev = marks
             if txt.isEmpty { marks.remove(at: idx) }
-            else { marks[idx] = Mark(tool: .text, points: [p, p], color: ink[.text] ?? marks[idx].color, width: thickness, label: txt, textStyle: textStyle) }
+            else { marks[idx] = Mark(tool: .text, points: [p, p], color: ink[.text] ?? marks[idx].color, width: thickness, label: txt, textStyle: textStyle, textPointSize: textPointSize) }
             selectedMarkIndex = nil; snap(prev); onChange(); return
         }
         guard !txt.isEmpty else { return }
         snap(marks)
-        var m = makeMark(.text, at: p, label: txt); m.textStyle = textStyle
+        var m = makeMark(.text, at: p, label: txt); m.textStyle = textStyle; m.textPointSize = textPointSize
         marks.append(m); selectedMarkIndex = nil; onChange()
     }
 
@@ -192,7 +202,8 @@ final class CaptureSession {
                 gesture = .resizeMark(i, h, marks[i], marks); onChange(); return
             }
             if clicks == 2, let i = marks.indices.reversed().first(where: { marks[$0].tool == .text && marks[$0].hitTest(p) }) {
-                selectedMarkIndex = i; ink[.text] = marks[i].color; thickness = marks[i].width
+                selectedMarkIndex = i; ink[.text] = marks[i].color
+                textStyle = marks[i].textStyle; textPointSize = marks[i].resolvedTextPointSize
                 onText(marks[i].points.first ?? p, i); return
             }
             if clicks == 2, tool == nil, rect.contains(p) { onCommit(false); return }

@@ -43,10 +43,13 @@ enum TextStyle: Int, CaseIterable { case plain = 0, filled = 1, outlined = 2 }
 struct Mark {
     let tool: MarkTool
     var points: [CGPoint]
-    let color: NSColor
-    let width: CGFloat
+    var color: NSColor
+    var width: CGFloat
     var label = ""
     var textStyle: TextStyle = .plain
+    var textPointSize: CGFloat?
+
+    var resolvedTextPointSize: CGFloat { textPointSize ?? MarkTool.textFontSize(for: width) }
 
     var boundingBox: CGRect {
         guard let first = points.first else { return .zero }
@@ -55,7 +58,7 @@ struct Mark {
             let d = max(24, 20 + width * 2.8)
             return CGRect(x: first.x - d / 2, y: first.y - d / 2, width: d, height: d)
         case .text:
-            let font = NSFont.systemFont(ofSize: MarkTool.textFontSize(for: width), weight: .semibold)
+            let font = NSFont.systemFont(ofSize: resolvedTextPointSize, weight: .semibold)
             let r = (label as NSString).boundingRect(with: CGSize(width: 1200, height: 1200),
                                                      options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
             return CGRect(x: first.x - 4, y: first.y - 2, width: max(28, ceil(r.width) + 10), height: max(22, ceil(r.height) + 6))
@@ -156,7 +159,7 @@ struct Mark {
                 let sz = (label as NSString).size(withAttributes: attrs)
                 (label as NSString).draw(at: CGPoint(x: a.x - sz.width / 2, y: a.y - sz.height / 2), withAttributes: attrs)
             } else {
-                let font = NSFont.systemFont(ofSize: MarkTool.textFontSize(for: width), weight: .semibold)
+                let font = NSFont.systemFont(ofSize: resolvedTextPointSize, weight: .semibold)
                 let contrast: NSColor = color.isLight ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.15, alpha: 1) : .white
                 switch textStyle {
                 case .plain:

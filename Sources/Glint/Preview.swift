@@ -28,7 +28,10 @@ enum Preview {
                 Mark(tool: .arrow, points: [CGPoint(x: 665, y: 472), CGPoint(x: 570, y: 405)], color: NSColor(srgbRed: 0.20, green: 0.44, blue: 1.00, alpha: 1), width: 3),
                 Mark(tool: .number, points: [CGPoint(x: 638, y: 466)], color: glintBlue, width: 3, label: "1")
             ]
-            overlay.refresh(); try save(overlay, app, directory.appendingPathComponent("selection-\(sfx).png")); session.tool = nil
+            overlay.refresh(); try save(overlay, app, directory.appendingPathComponent("selection-\(sfx).png"))
+            session.tool = .text
+            overlay.refresh(); try save(overlay, app, directory.appendingPathComponent("text-tools-\(sfx).png"))
+            session.tool = nil
             if app == .aqua {
                 for m in [CaptureMode.window, .display, .scroll, .record, .ocr] {
                     session.activate(m); overlay.refresh(); try save(overlay, app, directory.appendingPathComponent("\(m).png"))

@@ -107,7 +107,9 @@ final class MarkupOptionsBar: NSView {
     private let session: CaptureSession
     var onStyleChange: () -> Void = {}, onDeleteSelected: () -> Void = {}
     private var textStyleBtns: [TextStyleButton] = [], sizeBtns: [SizeDotButton] = [], swatchBtns: [ColorJewelButton] = []
-    private let textDiv = HairlineView(), mainDiv = HairlineView(), delDiv = HairlineView(), delBtn = SubBarTrashButton()
+    private let pointSizePicker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private static let pointSizes = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 72]
+    private let mainDiv = HairlineView(), delDiv = HairlineView(), delBtn = SubBarTrashButton()
     var pointsUp = true { didSet { needsDisplay = true; layoutControls() } }
     var caretX: CGFloat = 44 { didSet { needsDisplay = true } }
     override var isFlipped: Bool { true }
@@ -134,7 +136,10 @@ final class MarkupOptionsBar: NSView {
             let b = TextStyleButton(style: s); b.tag = s.rawValue; b.target = self; b.action = #selector(selTextStyle(_:))
             addSubview(b); textStyleBtns.append(b)
         }
-        addSubview(textDiv)
+        pointSizePicker.controlSize = .small
+        pointSizePicker.setAccessibilityLabel(t("字号", "Font size"))
+        pointSizePicker.target = self; pointSizePicker.action = #selector(selectPointSize(_:))
+        addSubview(pointSizePicker)
         for (i, (_, d, l)) in Self.thicknesses.enumerated() {
             let b = SizeDotButton(diameter: d, label: l); b.tag = i; b.target = self; b.action = #selector(selWidth(_:))
             addSubview(b); sizeBtns.append(b)
@@ -151,7 +156,7 @@ final class MarkupOptionsBar: NSView {
     private var showsDelete: Bool { session.selectedMarkIndex.map { session.marks.indices.contains($0) } ?? false }
 
     func preferredWidth(for tool: MarkTool) -> CGFloat {
-        24 + (tool == .text ? 96 : 0) + (tool.hasWidth ? 81 : 0) + (tool.hasWidth && tool.hasColor ? 17 : 0)
+        24 + (tool == .text ? 171 : tool.hasWidth ? 81 : 0) + (tool.hasWidth && tool.hasColor ? 17 : 0)
             + (tool.hasColor ? CGFloat(Self.palette.count) * 28 : 0) + (showsDelete ? 41 : 0)
     }
 
@@ -161,9 +166,21 @@ final class MarkupOptionsBar: NSView {
         let activeW = m?.width ?? session.thickness, activeC = m?.color ?? session.ink[tool] ?? tool.defaultColor
         let activeS = m?.textStyle ?? session.textStyle, isText = tool == .text
         for (i, b) in textStyleBtns.enumerated() { b.isHidden = !isText; b.chosen = i == activeS.rawValue }
-        textDiv.isHidden = !isText
-        let wIdx = activeW < 2.2 ? 0 : activeW > 4.5 ? 2 : 1, labels = [t("小", "S"), t("中", "M"), t("大", "L")]
-        for (i, b) in sizeBtns.enumerated() { b.isHidden = !tool.hasWidth; b.textLabel = isText ? labels[i] : nil; b.chosen = i == wIdx }
+        pointSizePicker.isHidden = !isText
+        if isText {
+            let current = Int(m?.resolvedTextPointSize ?? session.textPointSize)
+            let sizes = Set(Self.pointSizes + [current]).sorted()
+            if pointSizePicker.itemArray.map(\.tag) != sizes {
+                pointSizePicker.removeAllItems()
+                for size in sizes {
+                    pointSizePicker.addItem(withTitle: "\(size)pt")
+                    pointSizePicker.lastItem?.tag = size
+                }
+            }
+            pointSizePicker.selectItem(withTag: current)
+        }
+        let wIdx = activeW < 2.2 ? 0 : activeW > 4.5 ? 2 : 1
+        for (i, b) in sizeBtns.enumerated() { b.isHidden = !tool.hasWidth || isText; b.chosen = i == wIdx }
         mainDiv.isHidden = !(tool.hasWidth && tool.hasColor)
         for (i, b) in swatchBtns.enumerated() { b.isHidden = !tool.hasColor; b.chosen = Self.match(activeC, Self.palette[i].0) }
         delDiv.isHidden = !showsDelete; delBtn.isHidden = !showsDelete
@@ -175,9 +192,11 @@ final class MarkupOptionsBar: NSView {
         let top: CGFloat = pointsUp ? Self.caretHeight : 0; var x: CGFloat = 12
         if tool == .text {
             for b in textStyleBtns { b.frame = CGRect(x: x, y: top + 8, width: 26, height: 26); x += 27 }
-            textDiv.frame = CGRect(x: x + 4, y: top + 12, width: 1, height: 18); x += 15
+            pointSizePicker.frame = CGRect(x: x + 6, y: top + 8, width: 84, height: 26)
+            x += 90
+        } else if tool.hasWidth {
+            for b in sizeBtns { b.frame = CGRect(x: x, y: top + 8, width: 26, height: 26); x += 27 }
         }
-        if tool.hasWidth { for b in sizeBtns { b.frame = CGRect(x: x, y: top + 8, width: 26, height: 26); x += 27 } }
         if tool.hasWidth && tool.hasColor { mainDiv.frame = CGRect(x: x + 6, y: top + 12, width: 1, height: 18); x += 17 }
         if tool.hasColor { for b in swatchBtns { b.frame = CGRect(x: x, y: top + 8, width: 26, height: 26); x += 28 } }
         if showsDelete { delDiv.frame = CGRect(x: x + 4, y: top + 12, width: 1, height: 18); delBtn.frame = CGRect(x: x + 15, y: top + 8, width: 26, height: 26) }
@@ -203,6 +222,10 @@ final class MarkupOptionsBar: NSView {
     }
 
     @objc private func selTextStyle(_ s: NSButton) { if let st = TextStyle(rawValue: s.tag) { session.setActiveTextStyle(st); refresh(); onStyleChange() } }
+    @objc private func selectPointSize(_ sender: NSPopUpButton) {
+        guard let size = sender.selectedItem?.tag else { return }
+        session.setActiveTextPointSize(CGFloat(size)); onStyleChange()
+    }
     @objc private func selWidth(_ s: NSButton) { session.setActiveThickness(Self.thicknesses[s.tag].0); refresh(); onStyleChange() }
     @objc private func selColor(_ s: NSButton) { session.setActiveColor(Self.palette[s.tag].0); refresh(); onStyleChange() }
     @objc private func triggerDel() { onDeleteSelected() }
@@ -215,13 +238,25 @@ final class MarkupOptionsBar: NSView {
 
 private final class TextStyleButton: HoverButton {
     let style: TextStyle; var chosen = false { didSet { needsDisplay = true } }
-    init(style: TextStyle) { self.style = style; super.init(frame: .zero); isBordered = false; toolTip = style == .plain ? t("纯文字", "Plain") : style == .filled ? t("背景底色文字", "Filled") : t("描边文字", "Outlined") }
+    init(style: TextStyle) {
+        self.style = style
+        super.init(frame: .zero)
+        isBordered = false
+        let label: String
+        switch style {
+        case .plain: label = t("纯文字", "Plain")
+        case .filled: label = t("底色", "Background")
+        case .outlined: label = t("描边", "Outline")
+        }
+        toolTip = label
+        setAccessibilityLabel(label)
+    }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         let dark = GlintTheme.isDark(effectiveAppearance), accent = dark ? frameBlue : glintBlue
         if chosen { accent.withAlphaComponent(dark ? 0.22 : 0.12).setFill(); rounded(bounds, 7).fill() }
         else if hover { NSColor.labelColor.withAlphaComponent(0.08).setFill(); rounded(bounds, 7).fill() }
-        let fg: NSColor = chosen ? accent : .labelColor, font = NSFont.systemFont(ofSize: 13.5, weight: .bold)
+        let fg: NSColor = chosen ? accent : .labelColor, font = NSFont(name: "TimesNewRomanPS-BoldMT", size: 19) ?? .systemFont(ofSize: 16, weight: .bold)
         let sz = ("T" as NSString).size(withAttributes: [.font: font]), pt = CGPoint(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2)
         switch style {
         case .plain: ("T" as NSString).draw(at: pt, withAttributes: [.font: font, .foregroundColor: fg])
@@ -234,21 +269,15 @@ private final class TextStyleButton: HoverButton {
 }
 
 private final class SizeDotButton: HoverButton {
-    let diameter: CGFloat; var textLabel: String? { didSet { needsDisplay = true } }; var chosen = false { didSet { needsDisplay = true } }
+    let diameter: CGFloat; var chosen = false { didSet { needsDisplay = true } }
     init(diameter: CGFloat, label: String) { self.diameter = diameter; super.init(frame: .zero); isBordered = false; toolTip = label; setAccessibilityLabel("线条粗细 \(label)") }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         let dark = GlintTheme.isDark(effectiveAppearance), accent = dark ? frameBlue : glintBlue
         if chosen { accent.withAlphaComponent(dark ? 0.22 : 0.12).setFill(); rounded(bounds, 7).fill() }
         else if hover { NSColor.labelColor.withAlphaComponent(0.08).setFill(); rounded(bounds, 7).fill() }
-        if let textLabel {
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: chosen ? .semibold : .medium), .foregroundColor: chosen ? accent : NSColor.secondaryLabelColor]
-            let sz = (textLabel as NSString).size(withAttributes: attrs)
-            (textLabel as NSString).draw(at: CGPoint(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
-        } else {
-            (chosen ? accent : (dark ? NSColor.white.withAlphaComponent(0.55) : NSColor(srgbRed: 0.50, green: 0.53, blue: 0.58, alpha: 1))).setFill()
-            NSBezierPath(ovalIn: CGRect(x: (bounds.width - diameter) / 2, y: (bounds.height - diameter) / 2, width: diameter, height: diameter)).fill()
-        }
+        (chosen ? accent : (dark ? NSColor.white.withAlphaComponent(0.55) : NSColor(srgbRed: 0.50, green: 0.53, blue: 0.58, alpha: 1))).setFill()
+        NSBezierPath(ovalIn: CGRect(x: (bounds.width - diameter) / 2, y: (bounds.height - diameter) / 2, width: diameter, height: diameter)).fill()
     }
 }
 
