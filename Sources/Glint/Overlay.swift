@@ -136,7 +136,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
         } else { optionsBar.isHidden = true }
 
         if active && !shelf.isHidden {
-            let sz = ToolShelf.size(for: session.mode)
+            let sz = ToolShelf.size(for: session)
             let r = (session.validSelection != nil && session.mode != .window && session.mode != .display)
                 ? toolbarFrame(selection: session.validSelection!, visible: safeRect, size: sz)
                 : CGRect(x: safeRect.midX - sz.width / 2, y: safeRect.maxY - sz.height - 44, width: sz.width, height: sz.height)
