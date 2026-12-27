@@ -138,6 +138,10 @@ enum DuotoneIcons {
             seg([(3.6, 6.2), (16.4, 6.2), (8.4, 9.2), (8.4, 13.4), (11.6, 9.2), (11.6, 13.4)])
             poly([(7.8, 6.2), (7.8, 4.0), (12.2, 4.0), (12.2, 6.2)], close: false, fill: false)
         case "xmark": ctx.setLineWidth(1.6); seg([(5.5, 5.5), (14.5, 14.5), (14.5, 5.5), (5.5, 14.5)])
+        case "xmark.square":
+            rr(1, 1, 18, 18, 4.5, stroke: false)
+            ctx.setLineWidth(1.45)
+            seg([(7.1, 7.1), (12.9, 12.9), (12.9, 7.1), (7.1, 12.9)])
         case "checkmark": ctx.setLineWidth(2.0); poly([(4.4, 10.4), (8.4, 14.4), (15.6, 6.2)], close: false, fill: false)
         default: ctx.restoreGState(); return false
         }

@@ -310,18 +310,10 @@ private final class SettingsCloseButton: HoverButton {
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let shape = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 6)
-        let active = hover || isHighlighted
-        (isHighlighted ? GlintTheme.controlHover : hover ? GlintTheme.controlFill : GlintTheme.cardFill).setFill()
-        shape.fill()
-        GlintTheme.controlBorder.setStroke()
-        shape.lineWidth = 1
-        shape.stroke()
-        if let glyph = symbol("xmark.circle.fill", "", size: 14, weight: .regular) {
-            let rect = CGRect(x: bounds.midX - glyph.size.width / 2, y: bounds.midY - glyph.size.height / 2,
-                              width: glyph.size.width, height: glyph.size.height)
-            drawTinted(glyph, in: rect, color: active ? .labelColor : .secondaryLabelColor)
-        }
+        let accent = GlintTheme.isDark(effectiveAppearance) ? frameBlue : glintBlue
+        let primary: NSColor = hover || isHighlighted ? accent : .secondaryLabelColor
+        let secondaryAlpha: CGFloat = isHighlighted ? 0.24 : hover ? 0.15 : 0.14
+        _ = DuotoneIcons.draw("xmark.square", in: bounds, primary: primary, secondaryAlpha: secondaryAlpha)
     }
 }
 
