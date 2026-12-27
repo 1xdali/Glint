@@ -90,6 +90,40 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     }
 }
 
+@Test @MainActor func selectionBordersResizeAwayFromTheirMidpointHandles() {
+    let bounds = CGRect(x: 0, y: 0, width: 400, height: 300)
+    let frame = ScreenFrame(rect: bounds, image: bitmap(width: 400, height: 300))
+    let session = CaptureSession(screens: [frame], pointer: .zero)
+    let overlay = OverlayView(session: session, screenIndex: 0, safeRect: bounds)
+    let selection = CGRect(x: 100, y: 60, width: 180, height: 140)
+    let samples: [(BoxHandle, CGPoint, CGRect)] = [
+        (.n, CGPoint(x: 132, y: 64), CGRect(x: 100, y: 78, width: 180, height: 122)),
+        (.s, CGPoint(x: 244, y: 204), CGRect(x: 100, y: 60, width: 180, height: 158)),
+        (.w, CGPoint(x: 96, y: 94), CGRect(x: 124, y: 60, width: 156, height: 140)),
+        (.e, CGPoint(x: 276, y: 166), CGRect(x: 100, y: 60, width: 204, height: 140))
+    ]
+
+    for (handle, point, expected) in samples {
+        session.selection = selection
+        overlay.refresh()
+        #expect(BoxHandle.hit(point, in: selection) == handle)
+        let cursor = overlay.cursor(at: point).image.tiffRepresentation
+        if #available(macOS 15.0, *) {
+            let positions: [BoxHandle: NSCursor.FrameResizePosition] = [.n: .top, .s: .bottom, .w: .left, .e: .right]
+            #expect(cursor == NSCursor.frameResize(position: positions[handle]!, directions: .all).image.tiffRepresentation)
+        } else {
+            let expectedCursor: NSCursor = handle == .n || handle == .s ? .resizeUpDown : .resizeLeftRight
+            #expect(cursor == expectedCursor.image.tiffRepresentation)
+        }
+        session.begin(at: point, clicks: 1)
+        session.end(at: CGPoint(x: point.x + 24, y: point.y + 18))
+        #expect(session.validSelection == expected)
+    }
+
+    let narrow = CGRect(x: 100, y: 60, width: 12, height: 140)
+    #expect(BoxHandle.hit(CGPoint(x: narrow.midX, y: narrow.midY), in: narrow) == nil)
+}
+
 @Test func windowAndDisplayModeSelectTheFrontWindowAndPointerDisplay() {
     let first = ScreenFrame(rect: CGRect(x: 0, y: 0, width: 160, height: 150),
                             image: bitmap(width: 160, height: 150))

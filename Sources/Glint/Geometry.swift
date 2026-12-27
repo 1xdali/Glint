@@ -33,8 +33,29 @@ enum BoxHandle: CaseIterable {
     }
 
     static func hit(_ p: CGPoint, in r: CGRect) -> Self? {
-        allCases.map { ($0, hypot(p.x - $0.point(in: r).x, p.y - $0.point(in: r).y)) }
-            .filter { $0.1 <= 9 }.min { $0.1 < $1.1 }?.0
+        let tolerance: CGFloat = 9
+        let corners: [Self] = [.nw, .ne, .se, .sw]
+        let corner = corners.map { handle in
+            let point = handle.point(in: r)
+            return (handle, hypot(p.x - point.x, p.y - point.y))
+        }.min { $0.1 < $1.1 }
+        if let (handle, distance) = corner, distance <= tolerance { return handle }
+
+        // Keep the center available for moving even when the selection is narrow.
+        let inner = r.insetBy(dx: min(tolerance, r.width / 3), dy: min(tolerance, r.height / 3))
+        if inner.contains(p) { return nil }
+
+        var edges: [(Self, CGFloat)] = []
+        if (r.minX...r.maxX).contains(p.x) {
+            edges.append((.n, abs(p.y - r.minY)))
+            edges.append((.s, abs(p.y - r.maxY)))
+        }
+        if (r.minY...r.maxY).contains(p.y) {
+            edges.append((.w, abs(p.x - r.minX)))
+            edges.append((.e, abs(p.x - r.maxX)))
+        }
+        guard let (handle, distance) = edges.min(by: { $0.1 < $1.1 }), distance <= tolerance else { return nil }
+        return handle
     }
 }
 
