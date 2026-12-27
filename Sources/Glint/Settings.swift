@@ -154,12 +154,28 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
                                      frame: CGRect(x: L.w - L.m - 120, y: 484, width: 120, height: 16)))
 
         refreshAccent(); refreshShortcuts(); permBtn.granted = permissionCheck(); refreshLogin(); updateExample(persist: false); refreshDirectory()
+        alignWindowButtons()
     }
 
     func show() { permBtn.granted = permissionCheck(); refreshShortcuts(); NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
     func windowWillClose(_ n: Notification) { stopRecording() }
     func windowDidResignKey(_ n: Notification) { stopRecording() }
-    func windowDidBecomeKey(_ n: Notification) { refreshLogin(); permBtn.granted = permissionCheck() }
+    func windowDidBecomeKey(_ n: Notification) {
+        refreshLogin(); permBtn.granted = permissionCheck()
+        alignWindowButtons()
+    }
+
+    private func alignWindowButtons() {
+        guard let close = window.standardWindowButton(.closeButton) else { return }
+        // The visible logo starts three points inside its image view.
+        let logoLeft = content.convert(CGPoint(x: L.m + 3, y: 0), to: nil).x
+        let offset = logoLeft - close.convert(.zero, to: nil).x
+        guard offset != 0 else { return }
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window.standardWindowButton(kind) else { continue }
+            button.setFrameOrigin(CGPoint(x: button.frame.minX + offset, y: button.frame.minY))
+        }
+    }
     @objc private func openPerm() { if !permissionCheck() { openScreenPermissionSettings() } }
     @objc private func openGuide() { onShowGuide() }
 
