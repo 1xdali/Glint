@@ -40,9 +40,9 @@ final class Welcome: NSObject, NSWindowDelegate {
 
         let margin: CGFloat = 24, gap: CGFloat = 10, cardW = (frame.width - margin * 2 - gap * 2) / 3
         let features: [(String, String, String)] = [
-            ("crop", t("即时框选标注", "Instant Markup"), t("箭头、文字、打码与钉图", "Arrows, text, mosaic & pin")),
-            ("arrow.up.and.down.text.horizontal", t("双向滚动长图", "Scrolling Capture"), t("无缝拼接与离线 OCR", "Long stitch & offline OCR")),
-            ("record.circle", t("智能选区录屏", "Smart Recording"), t("识窗全屏、MP4 与 GIF", "Window, display, MP4/GIF"))
+            ("crop", t("即时框选标注", "Instant Markup"), t("箭头、文字、打码与钉图", "Arrows, text & mosaic")),
+            ("arrow.up.and.down.text.horizontal", t("双向滚动长图", "Scrolling Capture"), t("无缝拼接与离线 OCR", "Long stitch & OCR")),
+            ("record.circle", t("智能选区录屏", "Smart Recording"), t("识窗全屏、MP4 与 GIF", "Window & MP4 / GIF"))
         ]
         for (i, (icon, title, sub)) in features.enumerated() {
             let card = WelcomeFeatureCard(icon: icon, title: title, subtitle: sub)
