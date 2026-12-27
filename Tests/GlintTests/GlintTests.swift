@@ -57,6 +57,39 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(committed)
 }
 
+@Test @MainActor func selectionCornersShowResizeCursorsThroughDrag() {
+    let bounds = CGRect(x: -400, y: -80, width: 400, height: 300)
+    let frame = ScreenFrame(rect: bounds, image: bitmap(width: 400, height: 300))
+    let session = CaptureSession(screens: [frame], pointer: .zero)
+    let overlay = OverlayView(session: session, screenIndex: 0, safeRect: bounds)
+    let selection = CGRect(x: -280, y: 0, width: 160, height: 120)
+    let outside = CGPoint(x: 20, y: 20)
+
+    for corner in [BoxHandle.nw, .ne, .sw, .se] {
+        session.selection = selection
+        overlay.refresh()
+        let handle = corner.point(in: selection)
+        let local = CGPoint(x: handle.x - bounds.minX, y: handle.y - bounds.minY)
+        let cursor = overlay.cursor(at: local).image.tiffRepresentation
+        #expect(cursor != NSCursor.crosshair.image.tiffRepresentation)
+        #expect(overlay.cursor(at: CGPoint(x: local.x + 4, y: local.y + 4)).image.tiffRepresentation == cursor)
+        if #available(macOS 15.0, *) {
+            let positions: [BoxHandle: NSCursor.FrameResizePosition] = [
+                .nw: .topLeft, .ne: .topRight, .sw: .bottomLeft, .se: .bottomRight
+            ]
+            let expected = NSCursor.frameResize(position: positions[corner]!, directions: .all)
+            #expect(cursor == expected.image.tiffRepresentation)
+        }
+
+        session.begin(at: handle, clicks: 1)
+        let target = CGPoint(x: handle.x + 15, y: handle.y + 15)
+        session.drag(to: target)
+        #expect(overlay.cursor(at: outside).image.tiffRepresentation == cursor)
+        session.end(at: target)
+        #expect(overlay.cursor(at: outside) == .crosshair)
+    }
+}
+
 @Test func windowAndDisplayModeSelectTheFrontWindowAndPointerDisplay() {
     let first = ScreenFrame(rect: CGRect(x: 0, y: 0, width: 160, height: 150),
                             image: bitmap(width: 160, height: 150))

@@ -149,32 +149,32 @@ final class OverlayView: NSView, NSTextViewDelegate {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseMoved, .cursorUpdate, .inVisibleRect], owner: self)
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect], owner: self)
         addTrackingArea(area); tracking = area
     }
 
-    override func cursorUpdate(with event: NSEvent) { updateCursor(event) }
+    override func mouseEntered(with event: NSEvent) { updateCursor(event) }
     private func updateCursor(_ event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
+        cursor(at: convert(event.locationInWindow, from: nil)).set()
+    }
+
+    func cursor(at loc: CGPoint) -> NSCursor {
+        if case let .resize(_, _, handle) = session.gesture { return handle.resizeCursor }
         if (!markup.isHidden && markup.frame.contains(loc)) || (!optionsBar.isHidden && optionsBar.frame.contains(loc)) ||
-           (!shelf.isHidden && shelf.frame.contains(loc)) { NSCursor.arrow.set(); return }
-        if !session.editing && (session.mode == .window || session.mode == .display) { NSCursor.pointingHand.set(); return }
+           (!shelf.isHidden && shelf.frame.contains(loc)) { return .arrow }
+        if !session.editing && (session.mode == .window || session.mode == .display) { return .pointingHand }
         if let sel = session.validSelection {
-            let p = pt(event)
-            if let i = session.selectedMarkIndex, session.marks.indices.contains(i), session.marks[i].hitHandle(p) != nil { NSCursor.crosshair.set(); return }
-            if (session.tool == nil || !(session.tool?.isFreehand ?? false)), session.marks.contains(where: { $0.hitTest(p) }) { NSCursor.openHand.set(); return }
-            switch BoxHandle.hit(p, in: sel) {
-            case .n, .s: NSCursor.resizeUpDown.set(); return
-            case .e, .w: NSCursor.resizeLeftRight.set(); return
-            case .nw, .ne, .sw, .se: NSCursor.crosshair.set(); return
-            case nil:
-                if sel.contains(p) {
-                    if session.tool == .text { NSCursor.iBeam.set(); return }
-                    if session.tool == nil { NSCursor.openHand.set(); return }
-                }
+            let p = desktopPoint(loc)
+            if let i = session.selectedMarkIndex, session.marks.indices.contains(i),
+               session.marks[i].hitHandle(p) != nil { return .crosshair }
+            if let handle = BoxHandle.hit(p, in: sel) { return handle.resizeCursor }
+            if sel.contains(p) {
+                if session.tool?.isFreehand != true, session.marks.contains(where: { $0.hitTest(p) }) { return .openHand }
+                if session.tool == .text { return .iBeam }
+                if session.tool == nil { return .openHand }
             }
         }
-        NSCursor.crosshair.set()
+        return .crosshair
     }
 
     override func mouseMoved(with e: NSEvent) {
@@ -185,8 +185,12 @@ final class OverlayView: NSView, NSTextViewDelegate {
     override func mouseDown(with e: NSEvent) {
         if !optionsBar.isHidden && optionsBar.frame.contains(convert(e.locationInWindow, from: nil)) { return }
         finishText(commit: true); window?.makeFirstResponder(self); session.begin(at: pt(e), clicks: e.clickCount)
+        if case .resize = session.gesture { updateCursor(e) }
     }
-    override func mouseDragged(with e: NSEvent) { session.drag(to: pt(e), shift: e.modifierFlags.contains(.shift)) }
+    override func mouseDragged(with e: NSEvent) {
+        session.drag(to: pt(e), shift: e.modifierFlags.contains(.shift))
+        if case .resize = session.gesture { updateCursor(e) }
+    }
     override func mouseUp(with e: NSEvent) { session.end(at: pt(e), shift: e.modifierFlags.contains(.shift)); updateCursor(e) }
     override func rightMouseDown(with e: NSEvent) {
         let p = pt(e)
@@ -237,8 +241,68 @@ final class OverlayView: NSView, NSTextViewDelegate {
     }
 
     private func pt(_ e: NSEvent) -> CGPoint {
-        let p = convert(e.locationInWindow, from: nil)
+        desktopPoint(convert(e.locationInWindow, from: nil))
+    }
+
+    private func desktopPoint(_ p: CGPoint) -> CGPoint {
         return CGPoint(x: p.x + screen.rect.minX, y: p.y + screen.rect.minY)
+    }
+}
+
+private extension BoxHandle {
+    var resizeCursor: NSCursor {
+        if #available(macOS 15.0, *) {
+            let position: NSCursor.FrameResizePosition
+            switch self {
+            case .nw: position = .topLeft
+            case .n: position = .top
+            case .ne: position = .topRight
+            case .e: position = .right
+            case .se: position = .bottomRight
+            case .s: position = .bottom
+            case .sw: position = .bottomLeft
+            case .w: position = .left
+            }
+            return .frameResize(position: position, directions: .all)
+        }
+        switch self {
+        case .n, .s: return .resizeUpDown
+        case .e, .w: return .resizeLeftRight
+        case .nw, .se: return Self.downwardDiagonalCursor
+        case .ne, .sw: return Self.upwardDiagonalCursor
+        }
+    }
+
+    private static let downwardDiagonalCursor = diagonalCursor(angle: -45)
+    private static let upwardDiagonalCursor = diagonalCursor(angle: 45)
+
+    private static func diagonalCursor(angle: CGFloat) -> NSCursor {
+        let center = CGPoint(x: 10, y: 10)
+        let image = NSImage(size: CGSize(width: 20, height: 20), flipped: false) { _ in
+            let transform = AffineTransform(translationByX: center.x, byY: center.y)
+            var rotation = AffineTransform(rotationByDegrees: angle)
+            rotation.append(transform)
+
+            let arrow = NSBezierPath()
+            arrow.move(to: CGPoint(x: -8, y: 0))
+            arrow.line(to: CGPoint(x: 8, y: 0))
+            for end in [CGFloat(-8), 8] {
+                arrow.move(to: CGPoint(x: end / 2, y: -4))
+                arrow.line(to: CGPoint(x: end, y: 0))
+                arrow.line(to: CGPoint(x: end / 2, y: 4))
+            }
+            arrow.transform(using: rotation)
+            arrow.lineCapStyle = .round
+            arrow.lineJoinStyle = .round
+            NSColor.white.setStroke()
+            arrow.lineWidth = 4
+            arrow.stroke()
+            NSColor.black.setStroke()
+            arrow.lineWidth = 2
+            arrow.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: center)
     }
 }
 
