@@ -16,6 +16,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private var dirPath = makeLabel("", size: 12, color: .secondaryLabelColor, align: .right)
     private var dirChoose = ActionPillButton(title: "", style: .secondary)
     private var resetDir = NSButton(), ruleField = NSTextField()
+    private let dateChip = MiniTokenChip(title: "{date}"), timeChip = MiniTokenChip(title: "{time}")
+    private let filenamePreview = makeLabel("", size: 9.5, color: .secondaryLabelColor)
     private var copySaveSwitch = NSSwitch()
     private var accentBtns: [AccentJewelButton] = []
     private var loginSwitch = NSSwitch(), loginStatus = makeLabel("", size: 11, color: .secondaryLabelColor, align: .right)
@@ -101,19 +103,31 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         // Row B: File Naming
         sCard.addSubview(DuotoneIconView(name: "doc.text", frame: CGRect(x: 15, y: 58, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("文件命名", "Naming"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 57, width: 72, height: 18)))
-        let well = InputWellView(frame: CGRect(x: L.inner - 233, y: 54, width: 194, height: 24)); sCard.addSubview(well)
-        ruleField = NSTextField(string: preferences.rule); ruleField.frame = CGRect(x: 9, y: 3.5, width: well.bounds.width - 18, height: 17)
-        ruleField.font = .systemFont(ofSize: 11.5); ruleField.isBordered = false; ruleField.drawsBackground = false; ruleField.focusRingType = .default
-        ruleField.setAccessibilityLabel(t("文件名", "Filename")); ruleField.delegate = self; well.addSubview(ruleField)
+        let well = InputWellView(frame: CGRect(x: 102, y: 54, width: 112, height: 24))
+        sCard.addSubview(well)
+        ruleField = NSTextField(string: preferences.rule)
+        ruleField.frame = CGRect(x: 5, y: 3.5, width: well.bounds.width - 10, height: 17)
+        ruleField.font = .systemFont(ofSize: 11)
+        ruleField.isBordered = false; ruleField.drawsBackground = false
+        ruleField.setAccessibilityLabel(t("文件名", "Filename"))
+        ruleField.delegate = self
+        well.addSubview(ruleField)
 
-        let namingOptions = NSButton(image: symbol("ellipsis", "", size: 13, weight: .semibold) ?? NSImage(),
-                                     target: self, action: #selector(showNamingOptions(_:)))
-        namingOptions.isBordered = false
-        namingOptions.contentTintColor = .secondaryLabelColor
-        namingOptions.frame = CGRect(x: L.inner - 36, y: 54, width: 22, height: 24)
-        namingOptions.toolTip = t("文件命名选项", "Filename options")
-        namingOptions.setAccessibilityLabel(t("文件命名选项", "Filename options"))
-        sCard.addSubview(namingOptions)
+        filenamePreview.frame = CGRect(x: 219, y: 59, width: 141, height: 15)
+        filenamePreview.lineBreakMode = .byTruncatingMiddle
+        sCard.addSubview(filenamePreview)
+
+        dateChip.frame = CGRect(x: 362, y: 57, width: 40, height: 18)
+        dateChip.target = self; dateChip.action = #selector(toggleNamingToken(_:))
+        dateChip.toolTip = t("在文件名中切换日期", "Toggle date in filename")
+        dateChip.setAccessibilityLabel(t("文件名日期", "Filename date"))
+        sCard.addSubview(dateChip)
+
+        timeChip.frame = CGRect(x: 405, y: 57, width: 40, height: 18)
+        timeChip.target = self; timeChip.action = #selector(toggleNamingToken(_:))
+        timeChip.toolTip = t("在文件名中切换时间", "Toggle time in filename")
+        timeChip.setAccessibilityLabel(t("文件名时间", "Filename time"))
+        sCard.addSubview(timeChip)
         sCard.addSubview(HairlineView(frame: CGRect(x: 15, y: 88, width: L.inner - 30, height: 1)))
 
         let csy: CGFloat = 88
@@ -253,25 +267,9 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 
     func controlTextDidChange(_ o: Notification) { updateExample(persist: true) }
     func controlTextDidEndEditing(_ o: Notification) { ruleField.stringValue = preferences.rule }
-    @objc private func showNamingOptions(_ sender: NSButton) {
+    @objc private func toggleNamingToken(_ sender: NSButton) {
         if ruleField.currentEditor() != nil { window.makeFirstResponder(nil) }
-        let menu = NSMenu()
-        let options = [(t("日期", "Date"), "{date}"), (t("时间", "Time"), "{time}")]
-        for (title, token) in options {
-            let item = NSMenuItem(title: title, action: #selector(toggleNamingOption(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = token
-            item.state = ruleField.stringValue.contains(token) ? .on : .off
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: CGPoint(x: sender.bounds.minX, y: sender.isFlipped ? sender.bounds.maxY : sender.bounds.minY), in: sender)
-    }
-
-    @objc private func toggleNamingOption(_ sender: NSMenuItem) {
-        if let token = sender.representedObject as? String { toggleToken(token) }
-    }
-
-    private func toggleToken(_ tok: String) {
+        let tok = sender.title
         let cur = ruleField.stringValue
         ruleField.stringValue = cur.contains(tok)
             ? (cur.replacingOccurrences(of: tok, with: "").replacingOccurrences(of: "  ", with: " ").trimmingCharacters(in: .whitespaces).nilIfEmpty ?? "Glint")
@@ -295,7 +293,15 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     @objc private func clearDir() { preferences.directory = nil; refreshDirectory() }
     private func updateExample(persist: Bool) {
         if persist { preferences.rule = ruleField.stringValue }
-        ruleField.toolTip = PNGFiles.stem(rule: preferences.rule) + ".png"
+        let filename = PNGFiles.stem(rule: preferences.rule) + ".png"
+        filenamePreview.stringValue = filename
+        filenamePreview.toolTip = filename
+        filenamePreview.setAccessibilityLabel(t("文件名预览", "Filename preview"))
+        filenamePreview.setAccessibilityValue(filename)
+        ruleField.toolTip = filename
+        for chip in [dateChip, timeChip] {
+            chip.active = preferences.rule.contains(chip.title)
+        }
     }
 }
 
@@ -516,5 +522,24 @@ private final class DuotoneIconView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let color: NSColor = tinted ? (GlintTheme.isDark(effectiveAppearance) ? frameBlue : glintBlue) : .secondaryLabelColor
         _ = DuotoneIcons.draw(name, in: bounds, primary: color, secondaryAlpha: tinted ? 0.24 : 0.18)
+    }
+}
+
+private final class MiniTokenChip: HoverButton {
+    var active = false {
+        didSet {
+            setAccessibilityValue(active)
+            needsDisplay = true
+        }
+    }
+    init(title: String) { super.init(frame: .zero); self.title = title; isBordered = false }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance), accent = dark ? frameBlue : glintBlue, s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 5)
+        if active { accent.withAlphaComponent(dark ? 0.20 : 0.11).setFill(); s.fill(); accent.withAlphaComponent(dark ? 0.40 : 0.28).setStroke(); s.lineWidth = 0.85; s.stroke() }
+        else { (hover ? GlintTheme.controlHover : GlintTheme.controlFill).setFill(); s.fill() }
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .medium), .foregroundColor: active ? accent : NSColor.secondaryLabelColor]
+        let sz = (title as NSString).size(withAttributes: attrs)
+        (title as NSString).draw(at: CGPoint(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
     }
 }
