@@ -3,7 +3,7 @@ import ServiceManagement
 
 @MainActor
 final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
-    private enum L { static let w: CGFloat = 500, h: CGFloat = 477, m: CGFloat = 20, inner: CGFloat = 460 }
+    private enum L { static let w: CGFloat = 500, h: CGFloat = 513, m: CGFloat = 20, inner: CGFloat = 460 }
     let window: NSWindow, content: NSView, preferences: Preferences
     var register: (Shortcut, ShortcutAction) -> Bool = { _, _ in false }
     var onClearShortcut: (ShortcutAction) -> Void = { _ in }
@@ -11,8 +11,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     var failed: Set<ShortcutAction> = []
 
     private let permissionCheck: () -> Bool
-    private var permBtn = PermissionInlineLink()
-    private let languageControl = NSSegmentedControl()
+    private var permBtn = PermissionInlineLink(), langPill = LanguageSegmentPill()
     private var cards: [ShortcutAction: ShortcutBentoCard] = [:]
     private var dirPath = makeLabel("", size: 12, color: .secondaryLabelColor, align: .right)
     private var dirChoose = ActionPillButton(title: "", style: .secondary)
@@ -35,21 +34,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         window = NSWindow(contentRect: bounds, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         content = CraftCanvasView(frame: bounds)
         super.init()
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.titlebarSeparatorStyle = .none
-        window.backgroundColor = GlintTheme.windowCanvas
-        window.isMovableByWindowBackground = true
+        window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false; window.delegate = self; window.contentView = content
-        languageControl.segmentCount = GlintLanguage.allCases.count
-        for (index, language) in GlintLanguage.allCases.enumerated() {
-            languageControl.setLabel(language.shortLabel, forSegment: index)
-            languageControl.setWidth(38, forSegment: index)
-        }
-        languageControl.controlSize = .small
-        languageControl.segmentStyle = .rounded
-        languageControl.target = self; languageControl.action = #selector(changeLanguage(_:))
-        languageControl.sizeToFit()
         rebuildUI()
         window.center()
     }
@@ -58,23 +44,29 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         stopRecording()
         content.subviews.forEach { $0.removeFromSuperview() }
         cards.removeAll(); accentBtns.removeAll()
-        window.title = t("Glint 设置", "Glint Settings")
-        languageControl.setAccessibilityLabel(t("界面语言", "App language"))
-        languageControl.selectedSegment = GlintLanguage.allCases.firstIndex(of: preferences.language) ?? 0
+        window.title = t("Glint 设置", "Glint")
 
-        let closeButton = window.standardWindowButton(.closeButton)
-        let titleCenterY = closeButton.map { content.convert($0.bounds, from: $0).midY } ?? 16
-        let brand = SettingsWordmark(frame: CGRect(x: (L.w - 100) / 2, y: titleCenterY - 11, width: 100, height: 22))
-        content.addSubview(brand)
-        languageControl.setFrameOrigin(CGPoint(x: L.w - L.m - languageControl.frame.width,
-                                               y: (titleCenterY - languageControl.frame.height / 2).rounded()))
-        content.addSubview(languageControl)
+        // Brand and language
+        let hy: CGFloat = 34
+        let iconView = NSImageView(image: GlintIcon.selected.image(size: 64))
+        iconView.imageScaling = .scaleProportionallyUpOrDown; iconView.frame = CGRect(x: L.m, y: hy, width: 30, height: 30)
+        content.addSubview(iconView)
+        let title = makeLabel("Glint", size: 15.5, weight: .semibold, frame: CGRect(x: L.m + 38, y: hy + 5, width: 42, height: 20))
+        content.addSubview(title)
 
-        // Shortcut cards
+        langPill = LanguageSegmentPill(current: preferences.language)
+        langPill.onSelect = { [weak self] lang in
+            guard let self, self.preferences.language != lang else { return }
+            self.preferences.language = lang; self.rebuildUI()
+        }
+        langPill.frame = CGRect(x: L.w - L.m - 58, y: hy + 3, width: 58, height: 24)
+        content.addSubview(langPill)
+
+        // 2. 2-Up Minimal Shortcut Cards (title + keycaps only — zero filler prose)
         let cardW = (L.inner - 10) / 2
         for (i, (act, icon)) in [(.capture, "crop"), (.display, "viewfinder")].enumerated() as EnumeratedSequence<[(ShortcutAction, String)]> {
             let c = ShortcutBentoCard(title: act.title, symbol: icon, shortcut: preferences.activeShortcut(act)?.display)
-            c.frame = CGRect(x: L.m + CGFloat(i) * (cardW + 10), y: 46, width: cardW, height: 74)
+            c.frame = CGRect(x: L.m + CGFloat(i) * (cardW + 10), y: 80, width: cardW, height: 74)
             c.onRecord = { [weak self] in self?.startRecording(act) }
             c.onReset = { [weak self] in self?.resetShortcut(act) }
             c.onClear = { [weak self] in self?.clearShortcut(act) }
@@ -82,7 +74,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         }
 
         // 3. Storage Card (3 crisp rows)
-        let sCard = CraftCardView(frame: CGRect(x: L.m, y: 132, width: L.inner, height: 158)); content.addSubview(sCard)
+        let sCard = CraftCardView(frame: CGRect(x: L.m, y: 166, width: L.inner, height: 158)); content.addSubview(sCard)
         // Row A: Save Location
         sCard.addSubview(DuotoneIconView(name: "folder", frame: CGRect(x: 15, y: 14, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("保存位置", "Location"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 13, width: 72, height: 18)))
@@ -122,7 +114,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         copySaveSwitch.target = self; copySaveSwitch.action = #selector(toggleCopySave); sCard.addSubview(copySaveSwitch)
 
         // Appearance, permission, and startup
-        let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 302, width: L.inner, height: 135)); content.addSubview(sysCard)
+        let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 336, width: L.inner, height: 135)); content.addSubview(sysCard)
         sysCard.addSubview(DuotoneIconView(name: "paintpalette", tinted: true, frame: CGRect(x: 15, y: 14, width: 17, height: 17)))
         sysCard.addSubview(makeLabel(t("主题色", "Accent"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 13, width: 120, height: 18)))
         let accents = GlintAccent.allCases, sx = L.inner - 15 - CGFloat(accents.count) * 26 + 4
@@ -155,13 +147,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
                                 frame: CGRect(x: 200, y: ly + 14, width: loginApproval.frame.minX - 208, height: 16))
         loginStatus.lineBreakMode = .byTruncatingTail; sysCard.addSubview(loginStatus)
 
+        // 5. Whisper-Quiet Footer (Guide link + version only)
         let guideLink = FooterLinkButton(title: t("引导", "Guide"), target: self, action: #selector(openGuide))
-        guideLink.frame = CGRect(x: L.m, y: 444, width: 64, height: 22)
-        content.addSubview(guideLink)
-        let version = makeLabel(Self.appVersion, size: 11, color: .secondaryLabelColor, align: .right,
-                                frame: CGRect(x: L.w - L.m - 120, y: 448, width: 120, height: 16))
-        version.toolTip = t("构建 \(Self.appBuild)", "Build \(Self.appBuild)")
-        content.addSubview(version)
+        guideLink.frame = CGRect(x: L.m - 2, y: 481, width: 64, height: 22); content.addSubview(guideLink)
+        content.addSubview(makeLabel("v\(Self.appVersion) (\(Self.appBuild))", size: 11, color: .tertiaryLabelColor, align: .right, mono: true,
+                                     frame: CGRect(x: L.w - L.m - 120, y: 484, width: 120, height: 16)))
 
         refreshAccent(); refreshShortcuts(); permBtn.granted = permissionCheck(); refreshLogin(); updateExample(persist: false); refreshDirectory()
     }
@@ -171,15 +161,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     func windowDidResignKey(_ n: Notification) { stopRecording() }
     func windowDidBecomeKey(_ n: Notification) { refreshLogin(); permBtn.granted = permissionCheck() }
     @objc private func openPerm() { if !permissionCheck() { openScreenPermissionSettings() } }
-    @objc private func changeLanguage(_ sender: NSSegmentedControl) {
-        let choices = GlintLanguage.allCases
-        guard choices.indices.contains(sender.selectedSegment) else { return }
-        let language = choices[sender.selectedSegment]
-        guard preferences.language != language else { return }
-        preferences.language = language
-        rebuildUI()
-    }
-
     @objc private func openGuide() { onShowGuide() }
 
     private func refreshShortcuts() {
@@ -290,32 +271,15 @@ private final class CraftCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) { GlintTheme.windowCanvas.setFill(); bounds.fill() }
 }
 
-private final class SettingsWordmark: NSView {
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let color = NSColor.labelColor
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-                                                   .foregroundColor: color]
-        let title = "Glint" as NSString
-        let size = title.size(withAttributes: attrs)
-        let start = ((bounds.width - (14 + 6 + size.width)) / 2).rounded()
-        let icon = glintGlyph(size: 14, color: color)
-        icon.isTemplate = false
-        icon.draw(in: CGRect(x: start, y: bounds.midY - 7, width: 14, height: 14),
-                  from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        title.draw(at: CGPoint(x: start + 20, y: (bounds.height - size.height) / 2), withAttributes: attrs)
-    }
-}
-
 private final class CraftCardView: NSView {
     override var isFlipped: Bool { true }
     override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; layer?.masksToBounds = false }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
-        let shape = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 10)
-        GlintTheme.cardFill.setFill(); shape.fill()
-        GlintTheme.cardBorder.setStroke(); shape.lineWidth = 0.75; shape.stroke()
+        let dark = GlintTheme.isDark(effectiveAppearance), s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 10)
+        GlintTheme.cardFill.setFill(); s.fill()
+        GlintTheme.cardBorder.setStroke(); s.lineWidth = 1; s.stroke()
+        if dark { NSColor.white.withAlphaComponent(0.055).setFill(); CGRect(x: 10, y: 1, width: bounds.width - 20, height: 0.8).fill() }
     }
 }
 
@@ -325,6 +289,36 @@ private final class InputWellView: NSView {
         let dark = GlintTheme.isDark(effectiveAppearance), s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 6)
         (dark ? NSColor(srgbRed: 0.068, green: 0.072, blue: 0.084, alpha: 1) : NSColor(srgbRed: 0.968, green: 0.971, blue: 0.978, alpha: 1)).setFill(); s.fill()
         GlintTheme.controlBorder.setStroke(); s.lineWidth = 1; s.stroke()
+    }
+}
+
+private final class LanguageSegmentPill: HoverView {
+    var current: GlintLanguage
+    var onSelect: (GlintLanguage) -> Void = { _ in }
+    init(current: GlintLanguage = .zh) { self.current = current; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseDown(with e: NSEvent) {
+        let pick: GlintLanguage = convert(e.locationInWindow, from: nil).x < bounds.midX ? .zh : .en
+        current = pick; needsDisplay = true; onSelect(pick)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let shell = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), bounds.height / 2)
+        (dark ? NSColor.white.withAlphaComponent(0.05) : NSColor.black.withAlphaComponent(0.04)).setFill(); shell.fill()
+        GlintTheme.cardBorder.setStroke(); shell.lineWidth = 0.85; shell.stroke()
+        let segW = (bounds.width - 4) / 2, activeX: CGFloat = current == .zh ? 2 : 2 + segW
+        let thumb = rounded(CGRect(x: activeX, y: 2, width: segW, height: bounds.height - 4), (bounds.height - 4) / 2)
+        (dark ? NSColor.white.withAlphaComponent(0.14) : .white).setFill(); thumb.fill()
+        if !dark { NSColor.black.withAlphaComponent(0.08).setStroke(); thumb.lineWidth = 0.7; thumb.stroke() }
+        for (i, lang) in GlintLanguage.allCases.enumerated() {
+            let active = lang == current
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: active ? .semibold : .medium),
+                                                        .foregroundColor: active ? NSColor.labelColor : NSColor.secondaryLabelColor]
+            let txt = lang.shortLabel as NSString, sz = txt.size(withAttributes: attrs)
+            txt.draw(at: CGPoint(x: 2 + CGFloat(i) * segW + (segW - sz.width) / 2, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
+        }
     }
 }
 
@@ -378,7 +372,8 @@ private final class ShortcutBentoCard: HoverView {
             : (hover ? (dark ? NSColor(srgbRed: 0.115, green: 0.120, blue: 0.138, alpha: 1) : .white) : GlintTheme.cardFill)
         let border: NSColor = isRecording ? accent.withAlphaComponent(0.85)
             : (hover ? (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.14)) : GlintTheme.cardBorder)
-        fill.setFill(); s.fill(); border.setStroke(); s.lineWidth = isRecording ? 1.5 : 0.75; s.stroke()
+        fill.setFill(); s.fill(); border.setStroke(); s.lineWidth = isRecording ? 1.5 : 1; s.stroke()
+        if dark { NSColor.white.withAlphaComponent(0.055).setFill(); CGRect(x: 10, y: 1, width: bounds.width - 20, height: 0.8).fill() }
 
         _ = DuotoneIcons.draw(iconName, in: CGRect(x: 14, y: 12, width: 16, height: 16), primary: isRecording ? accent : .secondaryLabelColor, secondaryAlpha: isRecording ? 0.28 : 0.16)
         (titleText as NSString).draw(at: CGPoint(x: 35, y: 12), withAttributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: NSColor.labelColor])
@@ -431,10 +426,13 @@ private final class FooterLinkButton: HoverButton {
     override func draw(_ dirtyRect: NSRect) {
         let accent = GlintTheme.isDark(effectiveAppearance) ? frameBlue : glintBlue
         if hover { accent.withAlphaComponent(0.10).setFill(); rounded(bounds, 5).fill() }
-        let fg: NSColor = hover ? accent : .secondaryLabelColor
+        let fg: NSColor = hover ? accent : .tertiaryLabelColor
+        if let sp = symbol("sparkles", "", size: 10.5, weight: .medium) {
+            drawTinted(sp, in: CGRect(x: 4, y: (bounds.height - sp.size.height) / 2, width: sp.size.width, height: sp.size.height), color: fg)
+        }
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: hover ? .medium : .regular), .foregroundColor: fg]
         let sz = (title as NSString).size(withAttributes: attrs)
-        (title as NSString).draw(at: CGPoint(x: 0, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
+        (title as NSString).draw(at: CGPoint(x: 18, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
     }
 }
 
