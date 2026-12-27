@@ -16,8 +16,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     private var dirPath = makeLabel("", size: 12, color: .secondaryLabelColor, align: .right)
     private var dirChoose = ActionPillButton(title: "", style: .secondary)
     private var resetDir = NSButton(), ruleField = NSTextField()
-    private var dateChip = MiniTokenChip(title: "{date}"), timeChip = MiniTokenChip(title: "{time}")
-    private var example = makeLabel("", size: 10.5, color: .tertiaryLabelColor, mono: true)
     private var copySaveSwitch = NSSwitch()
     private var accentBtns: [AccentJewelButton] = []
     private var loginSwitch = NSSwitch(), loginStatus = makeLabel("", size: 11, color: .secondaryLabelColor, align: .right)
@@ -78,7 +76,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         let cardW = (L.inner - 10) / 2
         for (i, (act, icon)) in [(.capture, "crop"), (.display, "viewfinder")].enumerated() as EnumeratedSequence<[(ShortcutAction, String)]> {
             let c = ShortcutBentoCard(title: act.title, symbol: icon, shortcut: preferences.activeShortcut(act)?.display)
-            c.frame = CGRect(x: L.m + CGFloat(i) * (cardW + 10), y: 74, width: cardW, height: 80)
+            c.frame = CGRect(x: L.m + CGFloat(i) * (cardW + 10), y: 74, width: cardW, height: 104)
             c.onRecord = { [weak self] in self?.startRecording(act) }
             c.onReset = { [weak self] in self?.resetShortcut(act) }
             c.onClear = { [weak self] in self?.clearShortcut(act) }
@@ -86,7 +84,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         }
 
         // 3. Storage Card (3 crisp rows)
-        let sCard = CraftCardView(frame: CGRect(x: L.m, y: 166, width: L.inner, height: 158)); content.addSubview(sCard)
+        let sCard = CraftCardView(frame: CGRect(x: L.m, y: 190, width: L.inner, height: 132)); content.addSubview(sCard)
         // Row A: Save Location
         sCard.addSubview(DuotoneIconView(name: "folder", frame: CGRect(x: 15, y: 14, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("保存位置", "Location"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 13, width: 72, height: 18)))
@@ -103,21 +101,22 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         // Row B: File Naming
         sCard.addSubview(DuotoneIconView(name: "doc.text", frame: CGRect(x: 15, y: 58, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("文件命名", "Naming"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 57, width: 72, height: 18)))
-        let well = InputWellView(frame: CGRect(x: 114, y: 54, width: L.inner - 128, height: 26)); sCard.addSubview(well)
-        ruleField = NSTextField(string: preferences.rule); ruleField.frame = CGRect(x: 9, y: 4.5, width: well.bounds.width - 18, height: 17)
-        ruleField.font = .systemFont(ofSize: 12.5); ruleField.isBordered = false; ruleField.drawsBackground = false; ruleField.focusRingType = .none
+        let well = InputWellView(frame: CGRect(x: L.inner - 233, y: 54, width: 194, height: 24)); sCard.addSubview(well)
+        ruleField = NSTextField(string: preferences.rule); ruleField.frame = CGRect(x: 9, y: 3.5, width: well.bounds.width - 18, height: 17)
+        ruleField.font = .systemFont(ofSize: 11.5); ruleField.isBordered = false; ruleField.drawsBackground = false; ruleField.focusRingType = .default
         ruleField.setAccessibilityLabel(t("文件名", "Filename")); ruleField.delegate = self; well.addSubview(ruleField)
 
-        timeChip = MiniTokenChip(title: "{time}"); timeChip.target = self; timeChip.action = #selector(insTime)
-        timeChip.frame = CGRect(x: L.inner - 60, y: 86, width: 46, height: 18); sCard.addSubview(timeChip)
-        dateChip = MiniTokenChip(title: "{date}"); dateChip.target = self; dateChip.action = #selector(insDate)
-        dateChip.frame = CGRect(x: timeChip.frame.minX - 52, y: 86, width: 46, height: 18); sCard.addSubview(dateChip)
-        example = makeLabel("", size: 10.5, color: .tertiaryLabelColor, mono: true)
-        example.lineBreakMode = .byTruncatingMiddle; example.frame = CGRect(x: 116, y: 88, width: dateChip.frame.minX - 124, height: 14); sCard.addSubview(example)
-        sCard.addSubview(HairlineView(frame: CGRect(x: 15, y: 113, width: L.inner - 30, height: 1)))
+        let namingOptions = NSButton(image: symbol("ellipsis", "", size: 13, weight: .semibold) ?? NSImage(),
+                                     target: self, action: #selector(showNamingOptions(_:)))
+        namingOptions.isBordered = false
+        namingOptions.contentTintColor = .secondaryLabelColor
+        namingOptions.frame = CGRect(x: L.inner - 36, y: 54, width: 22, height: 24)
+        namingOptions.toolTip = t("文件命名选项", "Filename options")
+        namingOptions.setAccessibilityLabel(t("文件命名选项", "Filename options"))
+        sCard.addSubview(namingOptions)
+        sCard.addSubview(HairlineView(frame: CGRect(x: 15, y: 88, width: L.inner - 30, height: 1)))
 
-        // Row C: Save on Copy (clean single-line row!)
-        let csy: CGFloat = 113
+        let csy: CGFloat = 88
         sCard.addSubview(DuotoneIconView(name: "arrow.down.to.line", frame: CGRect(x: 15, y: csy + 14, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("复制时同时保存", "Save on Copy"), size: 13, weight: .medium, frame: CGRect(x: 40, y: csy + 13, width: 180, height: 18)))
         copySaveSwitch = NSSwitch(); copySaveSwitch.controlSize = .small; copySaveSwitch.sizeToFit()
@@ -126,7 +125,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         copySaveSwitch.target = self; copySaveSwitch.action = #selector(toggleCopySave); sCard.addSubview(copySaveSwitch)
 
         // Appearance, permission, and startup
-        let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 336, width: L.inner, height: 135)); content.addSubview(sysCard)
+        let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 334, width: L.inner, height: 135)); content.addSubview(sysCard)
         sysCard.addSubview(DuotoneIconView(name: "paintpalette", tinted: true, frame: CGRect(x: 15, y: 14, width: 17, height: 17)))
         sysCard.addSubview(makeLabel(t("主题色", "Accent"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 13, width: 120, height: 18)))
         let accents = GlintAccent.allCases, sx = L.inner - 15 - CGFloat(accents.count) * 26 + 4
@@ -254,8 +253,24 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 
     func controlTextDidChange(_ o: Notification) { updateExample(persist: true) }
     func controlTextDidEndEditing(_ o: Notification) { ruleField.stringValue = preferences.rule }
-    @objc private func insDate() { toggleToken("{date}") }
-    @objc private func insTime() { toggleToken("{time}") }
+    @objc private func showNamingOptions(_ sender: NSButton) {
+        if ruleField.currentEditor() != nil { window.makeFirstResponder(nil) }
+        let menu = NSMenu()
+        let options = [(t("日期", "Date"), "{date}"), (t("时间", "Time"), "{time}")]
+        for (title, token) in options {
+            let item = NSMenuItem(title: title, action: #selector(toggleNamingOption(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = token
+            item.state = ruleField.stringValue.contains(token) ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: CGPoint(x: sender.bounds.minX, y: sender.isFlipped ? sender.bounds.maxY : sender.bounds.minY), in: sender)
+    }
+
+    @objc private func toggleNamingOption(_ sender: NSMenuItem) {
+        if let token = sender.representedObject as? String { toggleToken(token) }
+    }
+
     private func toggleToken(_ tok: String) {
         let cur = ruleField.stringValue
         ruleField.stringValue = cur.contains(tok)
@@ -280,8 +295,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     @objc private func clearDir() { preferences.directory = nil; refreshDirectory() }
     private func updateExample(persist: Bool) {
         if persist { preferences.rule = ruleField.stringValue }
-        example.stringValue = PNGFiles.stem(rule: preferences.rule) + ".png"
-        dateChip.active = ruleField.stringValue.contains("{date}"); timeChip.active = ruleField.stringValue.contains("{time}")
+        ruleField.toolTip = PNGFiles.stem(rule: preferences.rule) + ".png"
     }
 }
 
@@ -303,7 +317,7 @@ private final class SettingsCloseButton: HoverButton {
         GlintTheme.controlBorder.setStroke()
         shape.lineWidth = 1
         shape.stroke()
-        if let glyph = symbol("xmark", "", size: 10, weight: .semibold) {
+        if let glyph = symbol("xmark.circle.fill", "", size: 14, weight: .regular) {
             let rect = CGRect(x: bounds.midX - glyph.size.width / 2, y: bounds.midY - glyph.size.height / 2,
                               width: glyph.size.width, height: glyph.size.height)
             drawTinted(glyph, in: rect, color: active ? .labelColor : .secondaryLabelColor)
@@ -394,14 +408,14 @@ private final class ShortcutBentoCard: HoverView {
     private func rebuildKeycaps() {
         keycaps?.removeFromSuperview()
         guard !isRecording, let shortcutValue else { keycaps = nil; return }
-        let r = KeycapRow(shortcut: shortcutValue, height: 28, fontSize: 13)
-        r.frame.origin = CGPoint(x: 14, y: 39)
+        let r = KeycapRow(shortcut: shortcutValue, height: 34, fontSize: 15)
+        r.frame.origin = CGPoint(x: 16, y: 50)
         addSubview(r); keycaps = r
     }
     override func layout() {
         super.layout()
-        resetBtn.frame = CGRect(x: bounds.width - 26, y: 11, width: 18, height: 18)
-        clearBtn.frame = CGRect(x: resetBtn.isHidden ? bounds.width - 26 : bounds.width - 46, y: 11, width: 18, height: 18)
+        resetBtn.frame = CGRect(x: bounds.width - 26, y: 15, width: 18, height: 18)
+        clearBtn.frame = CGRect(x: resetBtn.isHidden ? bounds.width - 26 : bounds.width - 46, y: 15, width: 18, height: 18)
     }
     override func mouseEntered(with e: NSEvent) { super.mouseEntered(with: e); clearBtn.isHidden = shortcutValue == nil || isRecording; layout() }
     override func mouseExited(with e: NSEvent) { super.mouseExited(with: e); clearBtn.isHidden = true }
@@ -424,20 +438,20 @@ private final class ShortcutBentoCard: HoverView {
         border.setStroke(); s.lineWidth = isRecording ? 1.5 : 1; s.stroke()
         if dark { NSColor.white.withAlphaComponent(0.055).setFill(); CGRect(x: 10, y: 1, width: bounds.width - 20, height: 0.8).fill() }
 
-        _ = DuotoneIcons.draw(iconName, in: CGRect(x: 14, y: 12, width: 18, height: 18), primary: accent)
-        (titleText as NSString).draw(at: CGPoint(x: 38, y: 12), withAttributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        _ = DuotoneIcons.draw(iconName, in: CGRect(x: 16, y: 16, width: 19, height: 19), primary: accent)
+        (titleText as NSString).draw(at: CGPoint(x: 40, y: 16), withAttributes: [.font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor.labelColor])
         if isRecording {
-            ((hintText ?? t("按下组合键…", "Press keys…")) as NSString).draw(at: CGPoint(x: 14, y: 42),
+            ((hintText ?? t("按下组合键…", "Press keys…")) as NSString).draw(at: CGPoint(x: 16, y: 58),
                 withAttributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: accent])
         } else if let hintText {
-            (hintText as NSString).draw(at: CGPoint(x: bounds.width - 14 - (hintText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10.5)]).width, y: 44),
+            (hintText as NSString).draw(at: CGPoint(x: bounds.width - 14 - (hintText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10.5)]).width, y: 35),
                                         withAttributes: [.font: NSFont.systemFont(ofSize: 10.5), .foregroundColor: glintRed])
         } else if shortcutValue == nil {
             let lbl = t("未设置", "None") as NSString
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
             let sz = lbl.size(withAttributes: attrs)
-            GlintTheme.controlFill.setFill(); rounded(CGRect(x: 14, y: 38, width: sz.width + 16, height: 24), 6).fill()
-            lbl.draw(at: CGPoint(x: 22, y: 38 + (24 - sz.height) / 2), withAttributes: attrs)
+            GlintTheme.controlFill.setFill(); rounded(CGRect(x: 16, y: 50, width: sz.width + 16, height: 34), 6).fill()
+            lbl.draw(at: CGPoint(x: 24, y: 50 + (34 - sz.height) / 2), withAttributes: attrs)
         }
     }
 }
@@ -510,19 +524,5 @@ private final class DuotoneIconView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let color: NSColor = tinted ? (GlintTheme.isDark(effectiveAppearance) ? frameBlue : glintBlue) : .secondaryLabelColor
         _ = DuotoneIcons.draw(name, in: bounds, primary: color, secondaryAlpha: tinted ? 0.24 : 0.18)
-    }
-}
-
-private final class MiniTokenChip: HoverButton {
-    var active = false { didSet { needsDisplay = true } }
-    init(title: String) { super.init(frame: .zero); self.title = title; isBordered = false }
-    required init?(coder: NSCoder) { fatalError() }
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = GlintTheme.isDark(effectiveAppearance), accent = dark ? frameBlue : glintBlue, s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 5)
-        if active { accent.withAlphaComponent(dark ? 0.20 : 0.11).setFill(); s.fill(); accent.withAlphaComponent(dark ? 0.40 : 0.28).setStroke(); s.lineWidth = 0.85; s.stroke() }
-        else { (hover ? GlintTheme.controlHover : GlintTheme.controlFill).setFill(); s.fill() }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium), .foregroundColor: active ? accent : NSColor.secondaryLabelColor]
-        let sz = (title as NSString).size(withAttributes: attrs)
-        (title as NSString).draw(at: CGPoint(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
     }
 }
