@@ -138,11 +138,26 @@ enum DuotoneIcons {
             seg([(3.6, 6.2), (16.4, 6.2), (8.4, 9.2), (8.4, 13.4), (11.6, 9.2), (11.6, 13.4)])
             poly([(7.8, 6.2), (7.8, 4.0), (12.2, 4.0), (12.2, 6.2)], close: false, fill: false)
         case "xmark": ctx.setLineWidth(1.6); seg([(5.5, 5.5), (14.5, 14.5), (14.5, 5.5), (5.5, 14.5)])
-        case "xmark.square":
-            rr(1, 1, 18, 18, 4.5, stroke: false)
-            ctx.setLineWidth(1.45)
-            seg([(7.1, 7.1), (12.9, 12.9), (12.9, 7.1), (7.1, 12.9)])
         case "checkmark": ctx.setLineWidth(2.0); poly([(4.4, 10.4), (8.4, 14.4), (15.6, 6.2)], close: false, fill: false)
+        case "info.circle":
+            ctx.fillEllipse(in: CGRect(x: 2.8, y: 2.8, width: 14.4, height: 14.4))
+            ctx.strokeEllipse(in: CGRect(x: 2.8, y: 2.8, width: 14.4, height: 14.4))
+            seg([(10.0, 9.4), (10.0, 14.0)])
+            ctx.setFillColor(primary.cgColor)
+            ctx.fillEllipse(in: CGRect(x: 9.0, y: 5.5, width: 2.0, height: 2.0))
+        case "speaker.wave.2":
+            poly([(3.0, 7.6), (6.4, 7.6), (10.6, 4.2), (10.6, 15.8), (6.4, 12.4), (3.0, 12.4)])
+            ctx.addArc(center: CGPoint(x: 10.8, y: 10.0), radius: 3.1, startAngle: -0.72, endAngle: 0.72, clockwise: false); ctx.strokePath()
+            ctx.addArc(center: CGPoint(x: 10.8, y: 10.0), radius: 5.7, startAngle: -0.78, endAngle: 0.78, clockwise: false); ctx.strokePath()
+        case "mic":
+            rr(7.2, 2.8, 5.6, 9.0, 2.8)
+            ctx.addArc(center: CGPoint(x: 10.0, y: 9.4), radius: 4.8, startAngle: 0.08, endAngle: .pi - 0.08, clockwise: false); ctx.strokePath()
+            seg([(10.0, 14.2), (10.0, 17.2), (7.2, 17.2), (12.8, 17.2)])
+        case "video":
+            rr(2.4, 5.2, 10.6, 9.6, 2.4)
+            poly([(13.0, 8.2), (17.6, 5.8), (17.6, 14.2), (13.0, 11.8)])
+        case "cursorarrow":
+            poly([(5.4, 2.8), (15.4, 10.9), (10.6, 11.5), (12.6, 16.2), (10.5, 17.2), (8.5, 12.5), (5.4, 15.1)])
         default: ctx.restoreGState(); return false
         }
         ctx.restoreGState()

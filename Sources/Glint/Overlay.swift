@@ -16,8 +16,15 @@ final class CaptureWindow: NSPanel {
                 super.sendEvent(event); return
             }
             let f = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if event.keyCode == 53 { session.onCancel(); return }
-            if event.keyCode == 36 || event.keyCode == 76 { session.onCommit(false); return }
+            let ov = contentView as? OverlayView
+            if event.keyCode == 53 {
+                if let ov, !ov.recordBar.isHidden { ov.hideRecordBar(); return }
+                session.onCancel(); return
+            }
+            if event.keyCode == 36 || event.keyCode == 76 {
+                if let ov, !ov.recordBar.isHidden { ov.recordBar.triggerStart(); return }
+                session.onCommit(false); return
+            }
             if (event.keyCode == 51 || event.keyCode == 117), session.deleteSelectedMark() { return }
             if f.contains(.command) {
                 switch event.charactersIgnoringModifiers?.lowercased() {
@@ -25,6 +32,18 @@ final class CaptureWindow: NSPanel {
                 case "s": session.onCommit(true); return
                 case "z": if f.contains(.shift) { session.redo() } else { session.undo() }; return
                 default: break
+                }
+            } else if !f.contains(.control), !f.contains(.option), !session.editing {
+                if event.keyCode == 49 {
+                    ov?.hideRecordBar()
+                    session.activate(session.mode == .window ? .region : .window)
+                    return
+                }
+                if let k = event.charactersIgnoringModifiers, let num = Int(k),
+                   (1...CaptureMode.allCases.count).contains(num) {
+                    ov?.hideRecordBar()
+                    session.activate(CaptureMode.allCases[num - 1])
+                    return
                 }
             } else if !f.contains(.control), !f.contains(.option), session.editing,
                       let k = event.charactersIgnoringModifiers?.lowercased() {
@@ -45,12 +64,16 @@ final class OverlayView: NSView, NSTextViewDelegate {
     let shelf: ToolShelf
     let markup: MarkupShelf
     let optionsBar: MarkupOptionsBar
+    let recordBar = RecordOptionsBar()
+    let tooltipView = HUDTooltipView()
     private let backdropLayer = CALayer()
     private let assetLayer = CALayer()
     private let canvasLayerView: OverlayCanvasView
     private var gripStart: CGPoint = .zero
     private var textEntry: (editor: InlineTextEditor, point: CGPoint, idx: Int?)?
     private var tracking: NSTrackingArea?
+    private weak var hoveredTipTarget: NSView?
+    private var tipTimer: Timer?
     private var screen: ScreenFrame { session.screens[screenIndex] }
 
     var isEnteringText: Bool { textEntry != nil }
@@ -80,7 +103,8 @@ final class OverlayView: NSView, NSTextViewDelegate {
         canvasLayerView.frame = bounds
         canvasLayerView.shelfFrameProvider = { [weak self] in guard let self else { return .zero }; return self.session.editing ? self.markup.frame : self.shelf.frame }
         canvasLayerView.editingTextIndexProvider = { [weak self] in self?.textEntry?.idx }
-        addSubview(canvasLayerView); addSubview(shelf); addSubview(markup); addSubview(optionsBar)
+        addSubview(canvasLayerView); addSubview(shelf); addSubview(markup); addSubview(optionsBar); recordBar.isHidden = true; addSubview(recordBar)
+        tooltipView.isHidden = true; addSubview(tooltipView)
 
         optionsBar.onStyleChange = { [weak self] in self?.syncLiveTextStyle() }
         optionsBar.onDeleteSelected = { [weak self] in guard let self else { return }; _ = self.session.deleteSelectedMark(); self.window?.makeFirstResponder(self) }
@@ -139,12 +163,34 @@ final class OverlayView: NSView, NSTextViewDelegate {
             let sz = ToolShelf.size(for: session)
             let r = (session.validSelection != nil && session.mode != .window && session.mode != .display)
                 ? toolbarFrame(selection: session.validSelection!, visible: safeRect, size: sz)
-                : CGRect(x: safeRect.midX - sz.width / 2, y: safeRect.maxY - sz.height - 44, width: sz.width, height: sz.height)
+                : CGRect(x: safeRect.midX - sz.width / 2, y: safeRect.maxY - sz.height - 80, width: sz.width, height: sz.height)
             shelf.frame = r.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
             shelf.refresh()
         }
+        if session.validSelection == nil { recordBar.isHidden = true }
         canvasLayerView.needsDisplay = true
     }
+
+    func showRecordBar(anchoredTo anchor: NSView, onStart: @escaping (MovieOptions) -> Void) {
+        if !recordBar.isHidden { recordBar.isHidden = true; return }
+        recordBar.reloadSaved()
+        recordBar.onStart = { [weak self] opts in
+            self?.recordBar.isHidden = true
+            onStart(opts)
+        }
+        let anchorFrame = anchor.convert(anchor.bounds, to: self)
+        let barFrame = session.editing ? markup.frame : shelf.frame
+        let localSel = session.outputRect?.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+        let vis = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+        let placed = RecordOptionsBar.placement(anchorFrame: anchorFrame, barFrame: barFrame, selection: localSel, visible: vis)
+        recordBar.pointsUp = placed.pointsUp
+        recordBar.caretX = placed.caretX
+        recordBar.frame = placed.frame
+        recordBar.isHidden = false
+        recordBar.needsDisplay = true
+    }
+
+    func hideRecordBar() { recordBar.isHidden = true }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -161,7 +207,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
     func cursor(at loc: CGPoint) -> NSCursor {
         if case let .resize(_, _, handle) = session.gesture { return handle.resizeCursor }
         if (!markup.isHidden && markup.frame.contains(loc)) || (!optionsBar.isHidden && optionsBar.frame.contains(loc)) ||
-           (!shelf.isHidden && shelf.frame.contains(loc)) { return .arrow }
+           (!recordBar.isHidden && recordBar.frame.contains(loc)) || (!shelf.isHidden && shelf.frame.contains(loc)) { return .arrow }
         if !session.editing && (session.mode == .window || session.mode == .display) { return .pointingHand }
         if let sel = session.validSelection {
             let p = desktopPoint(loc)
@@ -179,13 +225,89 @@ final class OverlayView: NSView, NSTextViewDelegate {
 
     override func mouseMoved(with e: NSEvent) {
         updateCursor(e)
-        if shelf.isHidden || !shelf.frame.contains(convert(e.locationInWindow, from: nil)) { session.hover(at: pt(e)) }
+        let loc = convert(e.locationInWindow, from: nil)
+        updateTooltip(at: loc)
+        if shelf.isHidden || !shelf.frame.contains(loc) { session.hover(at: pt(e)) }
+    }
+    override func mouseExited(with e: NSEvent) {
+        hideTooltip()
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with e: NSEvent) {
-        if !optionsBar.isHidden && optionsBar.frame.contains(convert(e.locationInWindow, from: nil)) { return }
+        hideTooltip()
+        let loc = convert(e.locationInWindow, from: nil)
+        if !optionsBar.isHidden && optionsBar.frame.contains(loc) { return }
+        if !recordBar.isHidden && recordBar.frame.contains(loc) { return }
+        if !recordBar.isHidden { recordBar.isHidden = true }
         finishText(commit: true); window?.makeFirstResponder(self); session.begin(at: pt(e), clicks: e.clickCount)
         if case .resize = session.gesture { updateCursor(e) }
+    }
+
+    private func updateTooltip(at loc: CGPoint) {
+        let target = tooltipTarget(at: loc)
+        if target === hoveredTipTarget {
+            if let target, !tooltipView.isHidden, let tip = target.toolTip, !tip.isEmpty, tooltipView.text != tip {
+                showTooltip(for: target, text: tip)
+            }
+            return
+        }
+        hoveredTipTarget = target
+        tipTimer?.invalidate(); tipTimer = nil
+        guard let target, let tip = target.toolTip, !tip.isEmpty else {
+            tooltipView.isHidden = true
+            return
+        }
+        if !tooltipView.isHidden {
+            showTooltip(for: target, text: tip)
+        } else {
+            tipTimer = Timer.scheduledTimer(withTimeInterval: 0.24, repeats: false) { [weak self, weak target] _ in
+                Task { @MainActor in
+                    guard let self, let target, self.hoveredTipTarget === target,
+                          let currentTip = target.toolTip, !currentTip.isEmpty else { return }
+                    self.showTooltip(for: target, text: currentTip)
+                }
+            }
+        }
+    }
+
+    private func tooltipTarget(at loc: CGPoint) -> NSView? {
+        for bar in [recordBar as NSView, optionsBar as NSView, markup as NSView, shelf as NSView] where !bar.isHidden && bar.frame.contains(loc) {
+            let p = convert(loc, to: bar)
+            if let hit = deepestTooltipView(in: bar, at: p) { return hit }
+        }
+        return nil
+    }
+
+    private func deepestTooltipView(in view: NSView, at p: CGPoint) -> NSView? {
+        for sub in view.subviews.reversed() where !sub.isHidden && sub.frame.contains(p) {
+            let local = sub.convert(p, from: view)
+            if let deeper = deepestTooltipView(in: sub, at: local) { return deeper }
+            if let tip = sub.toolTip, !tip.isEmpty { return sub }
+        }
+        return nil
+    }
+
+    private func showTooltip(for target: NSView, text: String) {
+        let size = tooltipView.configure(text: text)
+        let targetFrame = target.convert(target.bounds, to: self)
+        let barFrame = [recordBar as NSView, optionsBar as NSView, markup as NSView, shelf as NSView]
+            .first(where: { !$0.isHidden && target.isDescendant(of: $0) })?.frame ?? targetFrame
+        let vis = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+        let x = max(vis.minX + 8, min(targetFrame.midX - size.width / 2, vis.maxX - size.width - 8))
+        let blockedBelow = (target.isDescendant(of: shelf) && !recordBar.isHidden && recordBar.pointsUp)
+            || (target.isDescendant(of: markup) && !optionsBar.isHidden && optionsBar.pointsUp)
+        let belowY = barFrame.maxY + 6
+        let aboveY = barFrame.minY - size.height - 6
+        let y = (!blockedBelow && belowY + size.height <= vis.maxY - 6) ? belowY : aboveY
+        tooltipView.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+        tooltipView.isHidden = false
+        tooltipView.needsDisplay = true
+    }
+
+    func hideTooltip() {
+        tipTimer?.invalidate(); tipTimer = nil
+        hoveredTipTarget = nil
+        tooltipView.isHidden = true
     }
     override func mouseDragged(with e: NSEvent) {
         session.drag(to: pt(e), shift: e.modifierFlags.contains(.shift))
@@ -431,5 +553,65 @@ final class InlineTextEditor: NSTextView {
         super.layout()
         outlineLayer.frame = bounds
         outlineLayer.path = CGPath(roundedRect: bounds.insetBy(dx: 0.8, dy: 0.8), cornerWidth: 8, cornerHeight: 8, transform: nil)
+    }
+}
+
+final class HUDTooltipView: NSView {
+    private(set) var text = ""
+    private var labelPart = "", keyPart: String?
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true; layer?.masksToBounds = false
+        layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.24
+        layer?.shadowRadius = 8; layer?.shadowOffset = CGSize(width: 0, height: -2)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    @discardableResult
+    func configure(text: String) -> CGSize {
+        self.text = text
+        if let r = text.range(of: "  ", options: .backwards) {
+            labelPart = String(text[..<r.lowerBound])
+            keyPart = String(text[r.upperBound...])
+        } else {
+            labelPart = text
+            keyPart = nil
+        }
+        let labelW = (labelPart as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width
+        let keyW: CGFloat = keyPart.map {
+            max(16, ($0 as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold)]).width + 8) + 6
+        } ?? 0
+        needsDisplay = true
+        return CGSize(width: ceil(labelW + keyW + 18), height: 24)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 7)
+        GlintTheme.hudSurface.setFill(); s.fill()
+        GlintTheme.hudBorder.setStroke(); s.lineWidth = 1; s.stroke()
+
+        let labelAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.labelColor
+        ]
+        let lsz = (labelPart as NSString).size(withAttributes: labelAttrs)
+        (labelPart as NSString).draw(at: CGPoint(x: 9, y: (bounds.height - lsz.height) / 2), withAttributes: labelAttrs)
+
+        if let keyPart {
+            let keyAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold),
+                .foregroundColor: NSColor.secondaryLabelColor
+            ]
+            let ksz = (keyPart as NSString).size(withAttributes: keyAttrs)
+            let pillW = max(16, ceil(ksz.width) + 8)
+            let pillRect = CGRect(x: bounds.width - 7 - pillW, y: 4, width: pillW, height: 16)
+            let pill = rounded(pillRect, 4)
+            (dark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.06)).setFill(); pill.fill()
+            (keyPart as NSString).draw(at: CGPoint(x: pillRect.minX + (pillW - ksz.width) / 2, y: pillRect.minY + (pillRect.height - ksz.height) / 2), withAttributes: keyAttrs)
+        }
     }
 }

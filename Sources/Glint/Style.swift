@@ -362,7 +362,7 @@ final class ToolShelf: NSView {
 
         var x: CGFloat = 8
         for (i, mode) in CaptureMode.allCases.enumerated() {
-            let b = ToolbarButton(icon: mode.symbol, label: mode.title, hint: mode.title); b.tag = i
+            let b = ToolbarButton(icon: mode.symbol, label: mode.title, hint: "\(mode.title)  \(i + 1)"); b.tag = i
             place(b, x: x, action: #selector(selectMode(_:))); x += 34; modeButtons.append(b)
         }
         separator.frame = CGRect(x: x + 3, y: 13, width: 1, height: 20); shell.addSubview(separator)

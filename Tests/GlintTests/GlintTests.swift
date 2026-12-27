@@ -218,6 +218,83 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(try Data(contentsOf: second) == Data([2]))
 }
 
+@Test @MainActor func namingRowShowsLivePreviewAndEditPopoverUpdatesRule() throws {
+    let suite = "org.glint.naming-popover-tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let prefs = Preferences(defaults)
+    let settings = SettingsController(preferences: prefs, permissionCheck: { true })
+
+    func findLabels(in view: NSView) -> [NSTextField] {
+        var out: [NSTextField] = []
+        if let f = view as? NSTextField { out.append(f) }
+        for sub in view.subviews { out.append(contentsOf: findLabels(in: sub)) }
+        return out
+    }
+    let preview = try #require(findLabels(in: settings.content).first { $0.stringValue.hasSuffix(".png") })
+    #expect(preview.stringValue.hasPrefix("Glint "))
+
+    var changed = 0
+    let popoverVC = NamingPopoverController(preferences: prefs, onChange: { changed += 1; settings.updateFilenamePreview() }, onClose: {})
+    _ = popoverVC.view
+    let dateBtn = try #require(popoverVC.view.subviews.compactMap { $0 as? NSButton }.first { $0.title == "日期" || $0.title == "Date" })
+    #expect(NSApp.sendAction(try #require(dateBtn.action), to: dateBtn.target, from: dateBtn))
+    #expect(changed == 1)
+    #expect(!prefs.rule.contains("{date}"))
+    #expect(prefs.rule.contains("{time}"))
+}
+
+@Test @MainActor func recordSetupPopoverAvoidsCoveringSelection() {
+    let vis = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    // Shelf below selection -> sub-bar opens below shelf (pointsUp = true), never covering selection
+    let selAbove = CGRect(x: 300, y: 100, width: 400, height: 300)
+    let shelfBelow = CGRect(x: 360, y: 410, width: 320, height: 46)
+    let below = RecordOptionsBar.placement(
+        anchorFrame: CGRect(x: 600, y: 417, width: 72, height: 32),
+        barFrame: shelfBelow, selection: selAbove, visible: vis
+    )
+    #expect(below.pointsUp)
+    #expect(below.frame.minY >= shelfBelow.maxY)
+    #expect(!below.frame.intersects(selAbove))
+
+    // Shelf above selection -> sub-bar opens above shelf (pointsUp = false), never covering selection
+    let selBelow = CGRect(x: 300, y: 500, width: 400, height: 300)
+    let shelfAbove = CGRect(x: 360, y: 444, width: 320, height: 46)
+    let above = RecordOptionsBar.placement(
+        anchorFrame: CGRect(x: 600, y: 451, width: 72, height: 32),
+        barFrame: shelfAbove, selection: selBelow, visible: vis
+    )
+    #expect(!above.pointsUp)
+    #expect(above.frame.maxY <= shelfAbove.minY)
+    #expect(!above.frame.intersects(selBelow))
+}
+
+@Test @MainActor func captureWindowSwitchesModesWithNumberKeysAndSpace() throws {
+    let rect = CGRect(x: 0, y: 0, width: 300, height: 200)
+    let session = CaptureSession(screens: [ScreenFrame(rect: rect, image: bitmap(width: 300, height: 200))],
+                                 windows: [], pointer: CGPoint(x: 150, y: 100))
+    let win = CaptureWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    win.session = session
+
+    func press(_ chars: String, code: UInt16) throws {
+        let ev = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: win.windowNumber, context: nil, characters: chars,
+                                               charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code))
+        win.sendEvent(ev)
+    }
+
+    try press("5", code: 23)
+    #expect(session.mode == .record)
+    try press("6", code: 22)
+    #expect(session.mode == .ocr)
+    try press("1", code: 18)
+    #expect(session.mode == .region)
+    try press(" ", code: 49)
+    #expect(session.mode == .window)
+    try press(" ", code: 49)
+    #expect(session.mode == .region)
+}
+
 @Test func settingsStoreBothHotkeysDirectoryAndRule() {
     let suite = "org.glint.tests.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!

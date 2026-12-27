@@ -22,65 +22,190 @@ struct MovieOptions {
     }
 }
 
-private final class OptionTile: HoverButton {
+private final class RecordToggleIconButton: HoverButton {
     let iconName: String, labelText: String
     init(icon: String, title: String, on: Bool = false) {
-        iconName = icon; labelText = title; super.init(frame: .zero); isBordered = false; setButtonType(.toggle)
-        state = on ? .on : .off; setAccessibilityLabel(title)
+        iconName = icon; labelText = title
+        super.init(frame: .zero)
+        isBordered = false; setButtonType(.toggle)
+        state = on ? .on : .off
+        setAccessibilityLabel(title)
+        syncTooltip()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func syncTooltip() {
+        let status = !isEnabled ? t("GIF 不支持音频", "Unavailable for GIF")
+            : (state == .on ? t("已开启", "On") : t("已关闭", "Off"))
+        toolTip = "\(labelText) · \(status)"
+        setAccessibilityValue(state == .on ? "1" : "0")
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        let dark = GlintTheme.isDark(effectiveAppearance), active = state == .on && isEnabled, accent = dark ? frameBlue : glintBlue
-        let s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 10)
-        (active ? accent.withAlphaComponent(dark ? 0.20 : 0.11) : (hover && isEnabled ? GlintTheme.controlHover : GlintTheme.cardFill)).setFill(); s.fill()
-        (active ? accent.withAlphaComponent(dark ? 0.55 : 0.45) : GlintTheme.cardBorder).setStroke(); s.lineWidth = 1; s.stroke()
-        let a: CGFloat = isEnabled ? 1 : 0.38
-        if let img = symbol(iconName, labelText, size: 14, weight: active ? .semibold : .medium) {
-            drawTinted(img, in: CGRect(x: 12, y: (bounds.height - img.size.height) / 2, width: img.size.width, height: img.size.height),
-                       color: (active ? accent : .secondaryLabelColor).withAlphaComponent(a))
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let active = state == .on && isEnabled
+        let accent = dark ? frameBlue : glintBlue
+        if active {
+            accent.withAlphaComponent(dark ? 0.24 : 0.14).setFill()
+            rounded(bounds, 8).fill()
+        } else if hover && isEnabled {
+            GlintTheme.controlHover.setFill()
+            rounded(bounds, 8).fill()
         }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12.5, weight: active ? .semibold : .medium),
-                                                    .foregroundColor: (active ? NSColor.labelColor : .secondaryLabelColor).withAlphaComponent(a)]
-        let sz = (labelText as NSString).size(withAttributes: attrs)
-        (labelText as NSString).draw(at: CGPoint(x: 36, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
-        if active, let ck = symbol("checkmark.circle.fill", "", size: 12, weight: .semibold) {
-            drawTinted(ck, in: CGRect(x: bounds.width - 22, y: (bounds.height - ck.size.height) / 2, width: ck.size.width, height: ck.size.height), color: accent)
+        let alpha: CGFloat = isEnabled ? 1 : 0.30
+        let fg: NSColor = active ? accent : (hover && isEnabled ? .labelColor : .secondaryLabelColor)
+        _ = DuotoneIcons.draw(iconName, in: CGRect(x: 6, y: 6, width: 18, height: 18),
+                              primary: fg.withAlphaComponent(alpha), secondaryAlpha: active ? 0.26 : 0.16)
+    }
+}
+
+private final class FormatSegmentPill: HoverView {
+    var selected: MovieFormat
+    var onSelect: (MovieFormat) -> Void = { _ in }
+    init(selected: MovieFormat = .mp4) { self.selected = selected; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseDown(with e: NSEvent) {
+        let pick: MovieFormat = convert(e.locationInWindow, from: nil).x < bounds.midX ? .mp4 : .gif
+        guard pick != selected else { return }
+        selected = pick; needsDisplay = true; onSelect(pick)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let shell = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), bounds.height / 2)
+        (dark ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.045)).setFill(); shell.fill()
+        GlintTheme.cardBorder.setStroke(); shell.lineWidth = 0.85; shell.stroke()
+        let segW = (bounds.width - 4) / 2, activeX: CGFloat = selected == .mp4 ? 2 : 2 + segW
+        let thumb = rounded(CGRect(x: activeX, y: 2, width: segW, height: bounds.height - 4), (bounds.height - 4) / 2)
+        (dark ? NSColor.white.withAlphaComponent(0.16) : .white).setFill(); thumb.fill()
+        if !dark { NSColor.black.withAlphaComponent(0.08).setStroke(); thumb.lineWidth = 0.7; thumb.stroke() }
+        for (i, label) in ["MP4", "GIF"].enumerated() {
+            let active = (i == 0 && selected == .mp4) || (i == 1 && selected == .gif)
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: active ? .semibold : .medium),
+                                                        .foregroundColor: active ? NSColor.labelColor : NSColor.secondaryLabelColor]
+            let txt = label as NSString, sz = txt.size(withAttributes: attrs)
+            txt.draw(at: CGPoint(x: 2 + CGFloat(i) * segW + (segW - sz.width) / 2, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
         }
     }
 }
 
+/// Compact floating recording options sub-bar matching MarkupOptionsBar's exact HUD craft.
 @MainActor
-final class RecordSetup: NSViewController {
-    private let format = NSSegmentedControl(labels: ["MP4", "GIF"], trackingMode: .selectOne, target: nil, action: nil)
-    private let sound = OptionTile(icon: "speaker.wave.2", title: t("系统声音", "System Audio"))
-    private let mic = OptionTile(icon: "mic", title: t("麦克风", "Microphone"))
-    private let camera = OptionTile(icon: "video", title: t("摄像头", "Camera"))
-    private let cursor = OptionTile(icon: "cursorarrow", title: t("鼠标指针", "Cursor"), on: true)
-    private let onStart: (MovieOptions) -> Void
+final class RecordOptionsBar: NSView {
+    static let bodyHeight: CGFloat = 42, caretHeight: CGFloat = 6, totalHeight: CGFloat = 48, barWidth: CGFloat = 342
+    private let format = FormatSegmentPill()
+    private let div1 = HairlineView(), div2 = HairlineView()
+    private let sound = RecordToggleIconButton(icon: "speaker.wave.2", title: t("系统声音", "System Audio"))
+    private let mic = RecordToggleIconButton(icon: "mic", title: t("麦克风", "Microphone"))
+    private let camera = RecordToggleIconButton(icon: "video", title: t("摄像头", "Camera"))
+    private let cursor = RecordToggleIconButton(icon: "cursorarrow", title: t("鼠标指针", "Cursor"), on: true)
+    private let startBtn = ActionPillButton(title: t("开始", "Start"), symbol: "record.circle.fill", style: .destructive)
+    var onStart: (MovieOptions) -> Void = { _ in }
+    var pointsUp = true { didSet { needsDisplay = true; layoutControls() } }
+    var caretX: CGFloat = 171 { didSet { needsDisplay = true } }
+    override var isFlipped: Bool { true }
 
-    init(onStart: @escaping (MovieOptions) -> Void) { self.onStart = onStart; super.init(nibName: nil, bundle: nil) }
+    static func placement(anchorFrame: CGRect, barFrame: CGRect, selection: CGRect?, visible: CGRect) -> (frame: CGRect, pointsUp: Bool, caretX: CGFloat) {
+        let w = barWidth, h = totalHeight
+        let belowFits = barFrame.maxY + 4 + h <= visible.maxY - 6
+        let aboveFits = barFrame.minY - 4 - h >= visible.minY + 6
+        let below: Bool
+        if let sel = selection, barFrame.minY >= sel.maxY - 2 {
+            below = belowFits || !aboveFits
+        } else if let sel = selection, barFrame.maxY <= sel.minY + 2 {
+            below = !aboveFits && belowFits
+        } else {
+            below = belowFits
+        }
+        let minX = max(visible.minX + 12, barFrame.minX)
+        let maxX = min(visible.maxX - w - 12, barFrame.maxX - w)
+        let sx = maxX >= minX
+            ? min(max(minX, anchorFrame.midX - w / 2), maxX)
+            : max(visible.minX + 12, min(barFrame.maxX - w, visible.maxX - w - 12))
+        let sy = below ? barFrame.maxY + 4 : barFrame.minY - h - 4
+        return (CGRect(x: sx, y: sy, width: w, height: h), below, anchorFrame.midX - sx)
+    }
+
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: Self.barWidth, height: Self.totalHeight))
+        wantsLayer = true; layer?.masksToBounds = false
+        layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.28
+        layer?.shadowRadius = 15; layer?.shadowOffset = CGSize(width: 0, height: -4)
+
+        format.onSelect = { [weak self] _ in self?.changeFormat() }
+        format.setAccessibilityLabel(t("录制格式", "Recording format"))
+        addSubview(format)
+        addSubview(div1)
+        for btn in [sound, mic, camera, cursor] {
+            btn.target = self; btn.action = #selector(toggle(_:))
+            addSubview(btn)
+        }
+        addSubview(div2)
+        startBtn.fontSize = 12; startBtn.cornerRadius = 8
+        startBtn.target = self; startBtn.action = #selector(start)
+        addSubview(startBtn)
+        reloadSaved()
+        layoutControls()
+    }
     required init?(coder: NSCoder) { fatalError() }
 
-    override func loadView() {
-        let size = CGSize(width: 298, height: 214); view = CanvasView(frame: CGRect(origin: .zero, size: size)); preferredContentSize = size
-        view.addSubview(makeLabel(t("录制选区", "Record Area"), size: 14, weight: .semibold, frame: CGRect(x: 16, y: 16, width: 120, height: 22)))
+    func reloadSaved() {
         let saved = MovieOptions.load()
-        format.frame = CGRect(x: 174, y: 14, width: 108, height: 24); format.selectedSegment = saved.format.rawValue
-        format.target = self; format.action = #selector(changeFormat); view.addSubview(format)
-        sound.state = saved.sound ? .on : .off; mic.state = saved.microphone ? .on : .off
-        camera.state = saved.camera ? .on : .off; cursor.state = saved.cursor ? .on : .off; changeFormat()
-        for (i, t) in [sound, mic, camera, cursor].enumerated() {
-            t.frame = CGRect(x: 16 + CGFloat(i % 2) * 137, y: 52 + CGFloat(i / 2) * 52, width: 129, height: 44)
-            t.target = self; t.action = #selector(toggle(_:)); view.addSubview(t)
-        }
-        let btn = ActionPillButton(title: t("开始录制", "Start Recording"), symbol: "record.circle.fill", style: .destructive, target: self, action: #selector(start))
-        btn.cornerRadius = 9; btn.frame = CGRect(x: 16, y: 162, width: 266, height: 36); view.addSubview(btn)
+        format.selected = saved.format
+        sound.state = saved.sound ? .on : .off
+        mic.state = saved.microphone ? .on : .off
+        camera.state = saved.camera ? .on : .off
+        cursor.state = saved.cursor ? .on : .off
+        changeFormat()
     }
-    @objc private func toggle(_ s: NSButton) { s.needsDisplay = true }
-    @objc private func changeFormat() { let mp4 = format.selectedSegment == 0; sound.isEnabled = mp4; mic.isEnabled = mp4; sound.needsDisplay = true; mic.needsDisplay = true }
+
+    func triggerStart() { start() }
+
+    private func layoutControls() {
+        let top: CGFloat = pointsUp ? Self.caretHeight : 0
+        format.frame = CGRect(x: 10, y: top + 9, width: 82, height: 24)
+        div1.frame = CGRect(x: 100, y: top + 12, width: 1, height: 18)
+        for (i, btn) in [sound, mic, camera, cursor].enumerated() {
+            btn.frame = CGRect(x: 108 + CGFloat(i) * 32, y: top + 6, width: 30, height: 30)
+        }
+        div2.frame = CGRect(x: 240, y: top + 12, width: 1, height: 18)
+        startBtn.frame = CGRect(x: 250, y: top + 7, width: 82, height: 28)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let top: CGFloat = pointsUp ? Self.caretHeight : 0
+        let r = CGRect(x: 0.5, y: top + 0.5, width: bounds.width - 1, height: Self.bodyHeight - 1)
+        let cx = min(max(22, caretX), bounds.width - 22), cw: CGFloat = 7
+        let body = rounded(r, 12)
+        let caret = NSBezierPath()
+        if pointsUp {
+            caret.move(to: CGPoint(x: cx - cw, y: r.minY + 1)); caret.line(to: CGPoint(x: cx, y: 0.5)); caret.line(to: CGPoint(x: cx + cw, y: r.minY + 1))
+        } else {
+            caret.move(to: CGPoint(x: cx - cw, y: r.maxY - 1)); caret.line(to: CGPoint(x: cx, y: bounds.height - 0.5)); caret.line(to: CGPoint(x: cx + cw, y: r.maxY - 1))
+        }
+        GlintTheme.hudSurface.setFill(); body.fill(); caret.fill()
+        GlintTheme.hudBorder.setStroke(); body.lineWidth = 1; body.stroke()
+        caret.lineWidth = 1; caret.stroke()
+        GlintTheme.hudSurface.setFill()
+        CGRect(x: cx - cw + 1, y: pointsUp ? r.minY - 0.5 : r.maxY - 1.5, width: (cw - 1) * 2, height: 2).fill()
+    }
+
+    @objc private func toggle(_ s: NSButton) {
+        (s as? RecordToggleIconButton)?.syncTooltip()
+        s.needsDisplay = true
+    }
+
+    private func changeFormat() {
+        let mp4 = format.selected == .mp4
+        sound.isEnabled = mp4; mic.isEnabled = mp4
+        for btn in [sound, mic, camera, cursor] { btn.syncTooltip(); btn.needsDisplay = true }
+    }
+
     @objc private func start() {
-        let k: MovieFormat = format.selectedSegment == 0 ? .mp4 : .gif
-        let o = MovieOptions(format: k, sound: k == .mp4 && sound.state == .on, microphone: k == .mp4 && mic.state == .on, camera: camera.state == .on, cursor: cursor.state == .on)
+        let k = format.selected
+        let o = MovieOptions(format: k, sound: k == .mp4 && sound.state == .on, microphone: k == .mp4 && mic.state == .on,
+                             camera: camera.state == .on, cursor: cursor.state == .on)
         o.save(); onStart(o)
     }
 }

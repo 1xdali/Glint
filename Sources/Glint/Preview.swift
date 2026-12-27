@@ -14,7 +14,7 @@ enum Preview {
         defer { fixture.removePersistentDomain(forName: suite) }
         let preferences = Preferences(fixture), settings = SettingsController(preferences: preferences, permissionCheck: { true })
         let welcome = Welcome(shortcut: "⇧⌘A", access: { false }) { _ in }, authWelcome = Welcome(shortcut: "⇧⌘A", access: { true }) { _ in }
-        let record = RecordSetup { _ in }, menu = CaptureMenu(); menu.apply(preferences.shortcut(.capture), conflicted: false)
+        let menu = CaptureMenu(); menu.apply(preferences.shortcut(.capture), conflicted: false)
         let menuView = MenuPreview(commands: menu)
 
         for app in [NSAppearance.Name.aqua, .darkAqua] {
@@ -41,7 +41,6 @@ enum Preview {
             try save(menuView, app, directory.appendingPathComponent("menu-\(sfx).png"), bg: true)
             try save(welcome.content, app, directory.appendingPathComponent("welcome-\(sfx).png"), bg: true)
             try save(authWelcome.content, app, directory.appendingPathComponent("welcome-authorized-\(sfx).png"), bg: true)
-            try save(record.view, app, directory.appendingPathComponent("record-setup-\(sfx).png"), bg: true)
         }
 
         let ocrWin = OCRWindow(text: "秋日展览 · 展品资料\n\nNORTH STUDIO\nOctober 24 — December 02")
@@ -69,6 +68,10 @@ enum Preview {
 
         for app in [NSAppearance.Name.aqua, .darkAqua] {
             let sfx = app == .aqua ? "light" : "dark"
+            session.activate(.record); session.selection = CGRect(x: 175, y: 84, width: 638, height: 390)
+            overlay.refresh(); overlay.showRecordBar(anchoredTo: overlay.shelf.confirmButton) { _ in }
+            try save(overlay, app, directory.appendingPathComponent("record-setup-\(sfx).png"))
+            overlay.hideRecordBar()
             let bar = RecordingBar(size: CGSize(width: 306, height: 42)); bar.timer.stringValue = "00:12"
             try save(bar, app, directory.appendingPathComponent("record-live-\(sfx).png"))
             session.activate(.scroll); let sel = CGRect(x: 175, y: 84, width: 638, height: 429)

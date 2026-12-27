@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class GlintApp: NSObject, NSApplicationDelegate {
-    private let preferences = Preferences(), registry = ShortcutRegistry(), menu = CaptureMenu(), recordOptions = NSPopover()
+    private let preferences = Preferences(), registry = ShortcutRegistry(), menu = CaptureMenu()
     private var status: NSStatusItem?, settings: SettingsController?, conflicts: Set<ShortcutAction> = []
     private var captureWindows: [CaptureWindow] = [], pointerMonitor: Any?, localPointerMonitor: Any?, pointerTimer: Timer?
     private var lastTrackedPoint: CGPoint = .zero, session: CaptureSession?, scrolling: ScrollingCapture?, ocr: OCRWindow?
@@ -203,7 +203,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     }
 
     private func dismissOverlay(restore: Bool = true) {
-        recordOptions.close()
+        captureWindows.compactMap { $0.contentView as? OverlayView }.forEach { $0.hideRecordBar() }
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
         if let localPointerMonitor { NSEvent.removeMonitor(localPointerMonitor); self.localPointerMonitor = nil }
         pointerTimer?.invalidate(); pointerTimer = nil
@@ -314,17 +314,15 @@ final class GlintApp: NSObject, NSApplicationDelegate {
 
     @available(macOS 15, *)
     private func configureRecording(_ anchor: NSView, capture: CaptureSession, displays: [DisplayInfo], transform: DesktopTransform) {
-        if recordOptions.isShown { recordOptions.close(); return }
-        recordOptions.behavior = .transient
-        recordOptions.contentViewController = RecordSetup { [weak self, weak capture] opts in
-            guard let self, let capture, !self.busy else { return }; self.recordOptions.close()
+        guard let ov = anchor.window?.contentView as? OverlayView else { return }
+        ov.showRecordBar(anchoredTo: anchor) { [weak self, weak capture] opts in
+            guard let self, let capture, !self.busy else { return }
             guard let rect = capture.outputRect, rect.width >= 80, rect.height >= 80,
                   let display = displays.first(where: { $0.rect.contains(rect) }) else {
                 capture.hintOverride = "请在同一显示器选择至少 80 × 80 点区域"; capture.onChange(); return
             }
             self.startRecording(opts, rect: rect, display: display, transform: transform)
         }
-        recordOptions.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
     @available(macOS 15, *)
