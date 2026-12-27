@@ -374,6 +374,20 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(session.toolbarScreen == 0)
 }
 
+@Test @MainActor func settingsCloseButtonIsReachableThroughWindowChrome() throws {
+    let suite = "org.glint.close-button-tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = SettingsController(preferences: Preferences(defaults), permissionCheck: { true })
+    let button = try #require(settings.content.subviews.compactMap { $0 as? NSButton }
+        .first { $0.keyEquivalent == "w" && $0.keyEquivalentModifierMask == .command })
+    let frameView = try #require(settings.content.superview)
+    frameView.layoutSubtreeIfNeeded()
+    let center = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: frameView.superview)
+    #expect(frameView.hitTest(center) === button)
+    #expect(NSApp.sendAction(try #require(button.action), to: button.target, from: button))
+}
+
 @Test @MainActor func welcomeRoutesThePrimaryActionThroughPermissionAndRefreshesOnReturn() throws {
     var allowed = false
     var requests = 0

@@ -36,6 +36,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         super.init()
         window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false; window.delegate = self; window.contentView = content
+        hideStandardWindowButtons()
         rebuildUI()
         window.center()
     }
@@ -45,6 +46,15 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         content.subviews.forEach { $0.removeFromSuperview() }
         cards.removeAll(); accentBtns.removeAll()
         window.title = t("Glint 设置", "Glint")
+
+        let close = SettingsCloseButton(frame: CGRect(x: L.m + 3, y: 5, width: 22, height: 22))
+        close.target = window
+        close.action = #selector(NSWindow.close)
+        close.keyEquivalent = "w"
+        close.keyEquivalentModifierMask = .command
+        close.toolTip = t("关闭设置 (⌘W)", "Close Settings (⌘W)")
+        close.setAccessibilityLabel(t("关闭设置", "Close Settings"))
+        content.addSubview(close)
 
         // Brand and language
         let hy: CGFloat = 34
@@ -154,7 +164,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
                                      frame: CGRect(x: L.w - L.m - 120, y: 484, width: 120, height: 16)))
 
         refreshAccent(); refreshShortcuts(); permBtn.granted = permissionCheck(); refreshLogin(); updateExample(persist: false); refreshDirectory()
-        alignWindowButtons()
     }
 
     func show() { permBtn.granted = permissionCheck(); refreshShortcuts(); NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
@@ -162,18 +171,12 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
     func windowDidResignKey(_ n: Notification) { stopRecording() }
     func windowDidBecomeKey(_ n: Notification) {
         refreshLogin(); permBtn.granted = permissionCheck()
-        alignWindowButtons()
+        hideStandardWindowButtons()
     }
 
-    private func alignWindowButtons() {
-        guard let close = window.standardWindowButton(.closeButton) else { return }
-        // The visible logo starts three points inside its image view.
-        let logoLeft = content.convert(CGPoint(x: L.m + 3, y: 0), to: nil).x
-        let offset = logoLeft - close.convert(.zero, to: nil).x
-        guard offset != 0 else { return }
+    private func hideStandardWindowButtons() {
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            guard let button = window.standardWindowButton(kind) else { continue }
-            button.setFrameOrigin(CGPoint(x: button.frame.minX + offset, y: button.frame.minY))
+            window.standardWindowButton(kind)?.isHidden = true
         }
     }
     @objc private func openPerm() { if !permissionCheck() { openScreenPermissionSettings() } }
@@ -281,6 +284,33 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 }
 
 private extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
+
+private final class SettingsCloseButton: HoverButton {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let active = hover || isHighlighted
+        (active ? GlintTheme.controlHover : GlintTheme.controlFill).setFill()
+        NSBezierPath(ovalIn: bounds).fill()
+
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let half: CGFloat = 3
+        let cross = NSBezierPath()
+        cross.move(to: CGPoint(x: center.x - half, y: center.y - half))
+        cross.line(to: CGPoint(x: center.x + half, y: center.y + half))
+        cross.move(to: CGPoint(x: center.x + half, y: center.y - half))
+        cross.line(to: CGPoint(x: center.x - half, y: center.y + half))
+        cross.lineWidth = 1.45
+        cross.lineCapStyle = .round
+        (active ? NSColor.labelColor : .secondaryLabelColor).setStroke()
+        cross.stroke()
+    }
+}
 
 private final class CraftCanvasView: NSView {
     override var isFlipped: Bool { true }
