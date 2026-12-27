@@ -21,17 +21,21 @@ enum GlintTheme {
     static var currentAccent: GlintAccent {
         UserDefaults.standard.string(forKey: "accent-color").flatMap(GlintAccent.init(rawValue:)) ?? .blue
     }
-    static let windowCanvas = dynamicColor(light: NSColor(srgbRed: 0.955, green: 0.960, blue: 0.972, alpha: 1),
-                                           dark: NSColor(srgbRed: 0.095, green: 0.102, blue: 0.122, alpha: 1))
-    static let cardFill = dynamicColor(light: .white, dark: NSColor(srgbRed: 0.135, green: 0.145, blue: 0.172, alpha: 1))
-    static let cardBorder = dynamicColor(light: NSColor.black.withAlphaComponent(0.075), dark: NSColor.white.withAlphaComponent(0.09))
-    static let hairline = dynamicColor(light: NSColor.black.withAlphaComponent(0.065), dark: NSColor.white.withAlphaComponent(0.07))
-    static let controlFill = dynamicColor(light: NSColor.black.withAlphaComponent(0.05), dark: NSColor.white.withAlphaComponent(0.08))
-    static let controlHover = dynamicColor(light: NSColor.black.withAlphaComponent(0.09), dark: NSColor.white.withAlphaComponent(0.14))
-    static let controlBorder = dynamicColor(light: NSColor.black.withAlphaComponent(0.10), dark: NSColor.white.withAlphaComponent(0.13))
-    static let hudSurface = dynamicColor(light: NSColor(srgbRed: 0.99, green: 0.992, blue: 1.0, alpha: 0.96),
-                                         dark: NSColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 0.94))
-    static let hudBorder = dynamicColor(light: NSColor.black.withAlphaComponent(0.10), dark: NSColor.white.withAlphaComponent(0.14))
+    static var currentLanguage: GlintLanguage {
+        UserDefaults.standard.string(forKey: "app-language").flatMap(GlintLanguage.init(rawValue:)) ?? .zh
+    }
+    // Linear / Raycast Craft Minimalist true-neutral palette (zero muddy blue cast)
+    static let windowCanvas = dynamicColor(light: NSColor(srgbRed: 0.973, green: 0.975, blue: 0.980, alpha: 1),
+                                           dark: NSColor(srgbRed: 0.055, green: 0.058, blue: 0.068, alpha: 1))
+    static let cardFill = dynamicColor(light: .white, dark: NSColor(srgbRed: 0.090, green: 0.094, blue: 0.108, alpha: 1))
+    static let cardBorder = dynamicColor(light: NSColor.black.withAlphaComponent(0.08), dark: NSColor.white.withAlphaComponent(0.085))
+    static let hairline = dynamicColor(light: NSColor.black.withAlphaComponent(0.06), dark: NSColor.white.withAlphaComponent(0.07))
+    static let controlFill = dynamicColor(light: NSColor.black.withAlphaComponent(0.045), dark: NSColor.white.withAlphaComponent(0.07))
+    static let controlHover = dynamicColor(light: NSColor.black.withAlphaComponent(0.085), dark: NSColor.white.withAlphaComponent(0.12))
+    static let controlBorder = dynamicColor(light: NSColor.black.withAlphaComponent(0.10), dark: NSColor.white.withAlphaComponent(0.12))
+    static let hudSurface = dynamicColor(light: NSColor(srgbRed: 0.995, green: 0.996, blue: 0.998, alpha: 0.97),
+                                         dark: NSColor(srgbRed: 0.086, green: 0.090, blue: 0.104, alpha: 0.95))
+    static let hudBorder = dynamicColor(light: NSColor.black.withAlphaComponent(0.10), dark: NSColor.white.withAlphaComponent(0.13))
     static func isDark(_ a: NSAppearance) -> Bool { a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 }
 
@@ -278,7 +282,7 @@ final class KeycapRow: NSView {
             (dark ? NSColor.black.withAlphaComponent(0.45) : NSColor.black.withAlphaComponent(0.10)).setFill()
             rounded(CGRect(x: x + 0.5, y: 1.5, width: width - 1, height: keyHeight - 1), 6).fill()
             let top = CGRect(x: x + 0.5, y: 0.5, width: width - 1, height: keyHeight - 2), s = rounded(top, 5.5)
-            (dark ? NSColor(srgbRed: 0.21, green: 0.23, blue: 0.28, alpha: 1) : NSColor(srgbRed: 0.965, green: 0.968, blue: 0.978, alpha: 1)).setFill()
+            (dark ? NSColor(srgbRed: 0.155, green: 0.162, blue: 0.185, alpha: 1) : NSColor(srgbRed: 0.975, green: 0.977, blue: 0.982, alpha: 1)).setFill()
             s.fill()
             (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.12)).setStroke()
             s.lineWidth = 0.85; s.stroke()
@@ -343,8 +347,8 @@ final class ToolShelf: NSView {
     private let shell: GlassShell
     private var modeButtons: [ToolbarButton] = []
     private let separator = HairlineView()
-    private let cancelButton = ToolbarButton(icon: "xmark", label: "取消", hint: "取消  Esc")
-    let confirmButton = ToolbarButton(icon: "checkmark", label: "开始", hint: "确认  ↩", primary: true)
+    private let cancelButton = ToolbarButton(icon: "xmark", label: t("取消", "Cancel"), hint: t("取消  Esc", "Cancel  Esc"))
+    let confirmButton = ToolbarButton(icon: "checkmark", label: t("开始", "Start"), hint: t("确认  ↩", "Confirm  ↩"), primary: true)
 
     init(session: CaptureSession) {
         self.session = session
@@ -380,7 +384,7 @@ final class ToolShelf: NSView {
         confirmButton.isHidden = !show
         if show {
             confirmButton.isEnabled = session.outputRect != nil
-            confirmButton.title = session.mode == .ocr ? "识别" : session.mode == .scroll ? "开始" : "录制"
+            confirmButton.title = session.mode == .ocr ? t("识别", "OCR") : session.mode == .scroll ? t("开始", "Start") : t("录制", "Record")
             confirmButton.toolTip = confirmButton.title + "  ↩"
             confirmButton.setAccessibilityLabel(confirmButton.title)
             confirmButton.needsDisplay = true

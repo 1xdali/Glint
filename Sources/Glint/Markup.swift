@@ -6,9 +6,9 @@ enum MarkTool: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .rectangle: return "矩形"; case .ellipse: return "椭圆"; case .line: return "直线"
-        case .arrow: return "箭头"; case .pen: return "画笔"; case .text: return "文字"
-        case .number: return "序号标签"; case .mosaic: return "马赛克"; case .cover: return "遮挡"; case .highlight: return "高亮"
+        case .rectangle: return t("矩形", "Rectangle"); case .ellipse: return t("椭圆", "Ellipse"); case .line: return t("直线", "Line")
+        case .arrow: return t("箭头", "Arrow"); case .pen: return t("画笔", "Pen"); case .text: return t("文字", "Text")
+        case .number: return t("序号标签", "Step"); case .mosaic: return t("马赛克", "Mosaic"); case .cover: return t("遮挡", "Redact"); case .highlight: return t("高亮", "Highlight")
         }
     }
 

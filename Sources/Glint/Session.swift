@@ -4,8 +4,8 @@ enum CaptureMode: CaseIterable {
     case region, window, display, scroll, record, ocr
     var title: String {
         switch self {
-        case .region: return "区域"; case .window: return "窗口"; case .display: return "全屏"
-        case .scroll: return "滚动"; case .record: return "录屏"; case .ocr: return "识别文字"
+        case .region: return t("区域", "Region"); case .window: return t("窗口", "Window"); case .display: return t("全屏", "Display")
+        case .scroll: return t("滚动", "Scroll"); case .record: return t("录屏", "Record"); case .ocr: return t("识别文字", "OCR")
         }
     }
     var symbol: String {
@@ -16,8 +16,12 @@ enum CaptureMode: CaseIterable {
     }
     var hint: String {
         switch self {
-        case .region: return "拖动框选"; case .window: return "选择窗口"; case .display: return "选择显示器"
-        case .scroll: return "框选滚动内容"; case .record: return "点击选中窗口或全屏，或拖动框选录屏区域"; case .ocr: return "框选要识别的文字"
+        case .region: return t("拖动框选", "Drag to select")
+        case .window: return t("选择窗口", "Click a window")
+        case .display: return t("选择显示器", "Click a display")
+        case .scroll: return t("框选滚动内容", "Select scrollable area")
+        case .record: return t("点击选中窗口或全屏，或拖动框选录屏区域", "Click window/display or drag to record")
+        case .ocr: return t("框选要识别的文字", "Select text to recognize")
         }
     }
 }

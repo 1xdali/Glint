@@ -4,7 +4,9 @@ import Carbon
 @MainActor
 final class CaptureMenu: NSObject {
     let menu = NSMenu()
-    private let captureItem = NSMenuItem(title: "截图", action: #selector(capture), keyEquivalent: "")
+    private let captureItem = NSMenuItem(title: t("截图", "Capture"), action: #selector(capture), keyEquivalent: "")
+    private let settingsItem = NSMenuItem(title: t("设置…", "Settings…"), action: #selector(settings), keyEquivalent: ",")
+    private let quitItem = NSMenuItem(title: t("退出 Glint", "Quit Glint"), action: #selector(quit), keyEquivalent: "q")
     private(set) var shortcutText = ""
     var onCapture: () -> Void = {}, onSettings: () -> Void = {}, onQuit: () -> Void = {}
 
@@ -12,14 +14,17 @@ final class CaptureMenu: NSObject {
         super.init()
         menu.autoenablesItems = false
         add(captureItem, "viewfinder"); menu.addItem(.separator())
-        add(NSMenuItem(title: "设置…", action: #selector(settings), keyEquivalent: ","), "gearshape")
-        add(NSMenuItem(title: "退出 Glint", action: #selector(quit), keyEquivalent: "q"), "power")
+        add(settingsItem, "gearshape")
+        add(quitItem, "power")
     }
 
     func apply(_ s: Shortcut?, conflicted: Bool) {
+        captureItem.title = t("截图", "Capture")
+        settingsItem.title = t("设置…", "Settings…")
+        quitItem.title = t("退出 Glint", "Quit Glint")
         guard let s, !conflicted else {
             shortcutText = ""
-            captureItem.toolTip = conflicted ? "快捷键已被占用，可在设置中更换。" : nil
+            captureItem.toolTip = conflicted ? t("快捷键已被占用，可在设置中更换。", "Shortcut in use. Change it in Settings.") : nil
             captureItem.keyEquivalent = ""
             captureItem.keyEquivalentModifierMask = []
             return

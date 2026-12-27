@@ -7,11 +7,11 @@ enum CaptureError: LocalizedError {
     case noDisplay, unavailableWindow, output, emptyText, invalidScrollRegion
     var errorDescription: String? {
         switch self {
-        case .noDisplay: return "无法获取显示器画面。"
-        case .unavailableWindow: return "窗口已关闭、缩小或不可截取。"
-        case .output: return "无法生成截图。"
-        case .emptyText: return "选区中未识别到文字。"
-        case .invalidScrollRegion: return "请在同一显示器上框选至少 80 × 80 点的滚动内容。"
+        case .noDisplay: return t("无法获取显示器画面。", "Could not access display.")
+        case .unavailableWindow: return t("窗口已关闭、缩小或不可截取。", "Window is closed or unavailable.")
+        case .output: return t("无法生成截图。", "Could not generate image.")
+        case .emptyText: return t("选区中未识别到文字。", "No text detected in selection.")
+        case .invalidScrollRegion: return t("请在同一显示器上框选至少 80 × 80 点的滚动内容。", "Select at least 80 × 80 pt on one display.")
         }
     }
 }

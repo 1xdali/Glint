@@ -36,7 +36,7 @@ final class MarkupShelf: NSView {
         shell.autoresizingMask = [.width, .height]; addSubview(shell)
         shell.addSubview(grip)
         grip.reset = { [weak session] in session?.shelfOrigin = nil; session?.onChange() }
-        grip.toolTip = "拖动工具栏，双击复位"
+        grip.toolTip = t("拖动工具栏，双击复位", "Drag dock · Double-click to reset")
 
         var x: CGFloat = 24
         for (i, t) in MarkTool.allCases.enumerated() {
@@ -45,16 +45,16 @@ final class MarkupShelf: NSView {
             b.tag = i; tools.append(b); x += 33
         }
         divide(x + 4); x += 12
-        _ = add("pin", "钉图", "钉在桌面 (I)", at: x, action: #selector(pin))
-        _ = add("text.viewfinder", "识别文字", "识别并复制文字 (X)", at: x + 33, action: #selector(ocr))
-        scrollBtn = add("arrow.up.and.down.text.horizontal", "滚动长图", "滚动截长图", at: x + 66, action: #selector(scrollCap))
-        recordBtn = add("record.circle", "选区录屏", "选区录屏", at: x + 99, action: #selector(record))
+        _ = add("pin", t("钉图", "Pin"), t("钉在桌面 (I)", "Pin to screen (I)"), at: x, action: #selector(pin))
+        _ = add("text.viewfinder", t("识别文字", "OCR"), t("识别并复制文字 (X)", "Recognize text (X)"), at: x + 33, action: #selector(ocr))
+        scrollBtn = add("arrow.up.and.down.text.horizontal", t("滚动长图", "Scroll"), t("滚动截长图", "Scrolling capture"), at: x + 66, action: #selector(scrollCap))
+        recordBtn = add("record.circle", t("选区录屏", "Record"), t("选区录屏", "Record region"), at: x + 99, action: #selector(record))
         x += 134; divide(x + 4); x += 12
-        undoBtn = add("arrow.uturn.backward", "撤销", "撤销 (⌘Z)", at: x, action: #selector(undo))
-        redoBtn = add("arrow.uturn.forward", "重做", "重做 (⇧⌘Z)", at: x + 32, action: #selector(redo))
-        _ = add("arrow.down.to.line", "保存", "保存 PNG (⌘S)", at: x + 65, action: #selector(save))
-        add("xmark", "取消", "取消 (Esc)", at: x + 98, action: #selector(cancel)).accent = .secondaryLabelColor
-        let done = ToolbarButton(icon: "checkmark", label: "复制", hint: "复制并退出 (↩ / ⌘C)", primary: true)
+        undoBtn = add("arrow.uturn.backward", t("撤销", "Undo"), t("撤销 (⌘Z)", "Undo (⌘Z)"), at: x, action: #selector(undo))
+        redoBtn = add("arrow.uturn.forward", t("重做", "Redo"), t("重做 (⇧⌘Z)", "Redo (⇧⌘Z)"), at: x + 32, action: #selector(redo))
+        _ = add("arrow.down.to.line", t("保存", "Save"), t("保存 PNG (⌘S)", "Save PNG (⌘S)"), at: x + 65, action: #selector(save))
+        add("xmark", t("取消", "Cancel"), t("取消 (Esc)", "Cancel (Esc)"), at: x + 98, action: #selector(cancel)).accent = .secondaryLabelColor
+        let done = ToolbarButton(icon: "checkmark", label: t("复制", "Copy"), hint: t("复制并退出 (↩ / ⌘C)", "Copy & close (↩ / ⌘C)"), primary: true)
         done.target = self; done.action = #selector(copyImg); shell.addSubview(done); items.append((done, x + 134, 70))
         refresh()
     }
@@ -162,7 +162,7 @@ final class MarkupOptionsBar: NSView {
         let activeS = m?.textStyle ?? session.textStyle, isText = tool == .text
         for (i, b) in textStyleBtns.enumerated() { b.isHidden = !isText; b.chosen = i == activeS.rawValue }
         textDiv.isHidden = !isText
-        let wIdx = activeW < 2.2 ? 0 : activeW > 4.5 ? 2 : 1, labels = ["小", "中", "大"]
+        let wIdx = activeW < 2.2 ? 0 : activeW > 4.5 ? 2 : 1, labels = [t("小", "S"), t("中", "M"), t("大", "L")]
         for (i, b) in sizeBtns.enumerated() { b.isHidden = !tool.hasWidth; b.textLabel = isText ? labels[i] : nil; b.chosen = i == wIdx }
         mainDiv.isHidden = !(tool.hasWidth && tool.hasColor)
         for (i, b) in swatchBtns.enumerated() { b.isHidden = !tool.hasColor; b.chosen = Self.match(activeC, Self.palette[i].0) }
@@ -215,7 +215,7 @@ final class MarkupOptionsBar: NSView {
 
 private final class TextStyleButton: HoverButton {
     let style: TextStyle; var chosen = false { didSet { needsDisplay = true } }
-    init(style: TextStyle) { self.style = style; super.init(frame: .zero); isBordered = false; toolTip = style == .plain ? "纯文字" : style == .filled ? "背景底色文字" : "描边文字" }
+    init(style: TextStyle) { self.style = style; super.init(frame: .zero); isBordered = false; toolTip = style == .plain ? t("纯文字", "Plain") : style == .filled ? t("背景底色文字", "Filled") : t("描边文字", "Outlined") }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         let dark = GlintTheme.isDark(effectiveAppearance), accent = dark ? frameBlue : glintBlue
@@ -253,7 +253,7 @@ private final class SizeDotButton: HoverButton {
 }
 
 private final class SubBarTrashButton: HoverButton {
-    init() { super.init(frame: .zero); isBordered = false; toolTip = "删除选中标注 (⌫)"; setAccessibilityLabel("删除选中标注") }
+    init() { super.init(frame: .zero); isBordered = false; toolTip = t("删除选中标注 (⌫)", "Delete mark (⌫)"); setAccessibilityLabel(t("删除选中标注", "Delete mark")) }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         if hover { glintRed.withAlphaComponent(0.14).setFill(); rounded(bounds, 7).fill() }

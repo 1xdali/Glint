@@ -50,6 +50,20 @@ enum Preview {
         try save(review.content, .darkAqua, directory.appendingPathComponent("record-review-dark.png"), bg: true)
         try icon(at: directory.appendingPathComponent("icon.png"))
 
+        // Render English Craft Minimalist Settings & Welcome previews
+        let prevLang = UserDefaults.standard.string(forKey: "app-language")
+        UserDefaults.standard.set(GlintLanguage.en.rawValue, forKey: "app-language")
+        defer { UserDefaults.standard.set(prevLang, forKey: "app-language") }
+        let enPrefs = Preferences(fixture); enPrefs.language = .en
+        let enSettings = SettingsController(preferences: enPrefs, permissionCheck: { true })
+        let enWelcome = Welcome(shortcut: "⇧⌘A", access: { true }) { _ in }
+        for app in [NSAppearance.Name.aqua, .darkAqua] {
+            let sfx = app == .aqua ? "light" : "dark"
+            try save(enSettings.content, app, directory.appendingPathComponent("settings-en-\(sfx).png"), bg: true)
+            try save(enWelcome.content, app, directory.appendingPathComponent("welcome-en-\(sfx).png"), bg: true)
+        }
+        UserDefaults.standard.set(prevLang, forKey: "app-language")
+
         for app in [NSAppearance.Name.aqua, .darkAqua] {
             let sfx = app == .aqua ? "light" : "dark"
             let bar = RecordingBar(size: CGSize(width: 306, height: 42)); bar.timer.stringValue = "00:12"

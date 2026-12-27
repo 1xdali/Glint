@@ -137,6 +137,7 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     settings.rule = "  Snap {date} "
     settings.accent = .emerald
     settings.copyAndSave = true
+    settings.language = .en
     let reloaded = Preferences(defaults)
     #expect(reloaded.shortcut(.capture) == capture)
     #expect(reloaded.shortcut(.display).display == "⌘5")
@@ -144,6 +145,7 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(reloaded.rule == "Snap {date}")
     #expect(reloaded.accent == .emerald)
     #expect(reloaded.copyAndSave == true)
+    #expect(reloaded.language == .en)
     reloaded.clearShortcut(for: .capture)
     #expect(Preferences(defaults).activeShortcut(.capture) == nil)
     reloaded.setShortcut(capture, for: .capture)

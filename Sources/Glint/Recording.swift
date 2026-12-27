@@ -52,10 +52,10 @@ private final class OptionTile: HoverButton {
 @MainActor
 final class RecordSetup: NSViewController {
     private let format = NSSegmentedControl(labels: ["MP4", "GIF"], trackingMode: .selectOne, target: nil, action: nil)
-    private let sound = OptionTile(icon: "speaker.wave.2", title: "系统声音")
-    private let mic = OptionTile(icon: "mic", title: "麦克风")
-    private let camera = OptionTile(icon: "video", title: "摄像头")
-    private let cursor = OptionTile(icon: "cursorarrow", title: "鼠标指针", on: true)
+    private let sound = OptionTile(icon: "speaker.wave.2", title: t("系统声音", "System Audio"))
+    private let mic = OptionTile(icon: "mic", title: t("麦克风", "Microphone"))
+    private let camera = OptionTile(icon: "video", title: t("摄像头", "Camera"))
+    private let cursor = OptionTile(icon: "cursorarrow", title: t("鼠标指针", "Cursor"), on: true)
     private let onStart: (MovieOptions) -> Void
 
     init(onStart: @escaping (MovieOptions) -> Void) { self.onStart = onStart; super.init(nibName: nil, bundle: nil) }
@@ -63,7 +63,7 @@ final class RecordSetup: NSViewController {
 
     override func loadView() {
         let size = CGSize(width: 298, height: 214); view = CanvasView(frame: CGRect(origin: .zero, size: size)); preferredContentSize = size
-        view.addSubview(makeLabel("录制选区", size: 14, weight: .semibold, frame: CGRect(x: 16, y: 16, width: 112, height: 22)))
+        view.addSubview(makeLabel(t("录制选区", "Record Area"), size: 14, weight: .semibold, frame: CGRect(x: 16, y: 16, width: 120, height: 22)))
         let saved = MovieOptions.load()
         format.frame = CGRect(x: 174, y: 14, width: 108, height: 24); format.selectedSegment = saved.format.rawValue
         format.target = self; format.action = #selector(changeFormat); view.addSubview(format)
@@ -73,7 +73,7 @@ final class RecordSetup: NSViewController {
             t.frame = CGRect(x: 16 + CGFloat(i % 2) * 137, y: 52 + CGFloat(i / 2) * 52, width: 129, height: 44)
             t.target = self; t.action = #selector(toggle(_:)); view.addSubview(t)
         }
-        let btn = ActionPillButton(title: "开始录制", symbol: "record.circle.fill", style: .destructive, target: self, action: #selector(start))
+        let btn = ActionPillButton(title: t("开始录制", "Start Recording"), symbol: "record.circle.fill", style: .destructive, target: self, action: #selector(start))
         btn.cornerRadius = 9; btn.frame = CGRect(x: 16, y: 162, width: 266, height: 36); view.addSubview(btn)
     }
     @objc private func toggle(_ s: NSButton) { s.needsDisplay = true }
@@ -169,9 +169,10 @@ final class RecordFrameView: NSView {
             let ns = "\(countdown)" as NSString, nsz = ns.size(withAttributes: na)
             ns.draw(at: CGPoint(x: b.midX - nsz.width / 2, y: b.midY - nsz.height / 2), withAttributes: na)
             let ha: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white.withAlphaComponent(0.92)]
-            let hs = ("Esc 取消" as NSString).size(withAttributes: ha), pr = CGRect(x: cutout.midX - (hs.width + 18) / 2, y: b.maxY + 10, width: hs.width + 18, height: 22)
+            let escTxt = t("Esc 取消", "Esc to cancel") as NSString
+            let hs = escTxt.size(withAttributes: ha), pr = CGRect(x: cutout.midX - (hs.width + 18) / 2, y: b.maxY + 10, width: hs.width + 18, height: 22)
             NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.82).setFill(); rounded(pr, 11).fill()
-            ("Esc 取消" as NSString).draw(at: CGPoint(x: pr.midX - hs.width / 2, y: pr.midY - hs.height / 2), withAttributes: ha)
+            escTxt.draw(at: CGPoint(x: pr.midX - hs.width / 2, y: pr.midY - hs.height / 2), withAttributes: ha)
         }
     }
 }
@@ -190,9 +191,9 @@ final class RecordFrameOverlay {
 
 final class RecordingBar: GlassShell {
     let timer = makeLabel("00:00", size: 13.5, weight: .semibold, mono: true)
-    let pause = ActionPillButton(title: "暂停", symbol: "pause.fill", style: .secondary)
-    let discard = ToolbarButton(icon: "trash", label: "放弃", hint: "放弃录制")
-    let stop = ActionPillButton(title: "停止", symbol: "stop.fill", style: .destructive)
+    let pause = ActionPillButton(title: t("暂停", "Pause"), symbol: "pause.fill", style: .secondary)
+    let discard = ToolbarButton(icon: "trash", label: t("放弃", "Discard"), hint: t("放弃录制", "Discard recording"))
+    let stop = ActionPillButton(title: t("停止", "Stop"), symbol: "stop.fill", style: .destructive)
     private let indicator = RecordIndicatorDot()
 
     init(size: CGSize) {
@@ -207,7 +208,7 @@ final class RecordingBar: GlassShell {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func setPaused(_ p: Bool) { indicator.paused = p; pause.title = p ? "继续" : "暂停"; pause.symbolName = p ? "play.fill" : "pause.fill"; pause.needsDisplay = true }
+    func setPaused(_ p: Bool) { indicator.paused = p; pause.title = p ? t("继续", "Resume") : t("暂停", "Pause"); pause.symbolName = p ? "play.fill" : "pause.fill"; pause.needsDisplay = true }
 }
 
 @available(macOS 15, *)
@@ -332,7 +333,7 @@ final class MovieReview: NSObject, NSWindowDelegate {
         self.asset = asset; self.duration = duration; self.format = format; self.folder = folder; prefs = preferences
         let f = CGRect(x: 0, y: 0, width: 644, height: 472); content = CanvasView(frame: f)
         window = NSWindow(contentRect: f, styleMask: [.titled, .closable], backing: .buffered, defer: false); super.init()
-        window.title = "Glint · 录制预览"; window.isReleasedWhenClosed = false; window.delegate = self; window.contentView = content
+        window.title = t("Glint · 录制预览", "Glint · Recording Preview"); window.isReleasedWhenClosed = false; window.delegate = self; window.contentView = content
 
         let stage = NSView(frame: CGRect(x: 18, y: 16, width: 608, height: 332)); stage.wantsLayer = true; stage.layer?.cornerRadius = 12; stage.layer?.masksToBounds = true
         stage.layer?.backgroundColor = NSColor(srgbRed: 0.06, green: 0.075, blue: 0.10, alpha: 1).cgColor; stage.layer?.borderWidth = 1; stage.layer?.borderColor = NSColor.white.withAlphaComponent(0.10).cgColor
@@ -358,9 +359,9 @@ final class MovieReview: NSObject, NSWindowDelegate {
 
         timing.frame = CGRect(x: 20, y: 428, width: 170, height: 18); content.addSubview(timing)
         status.frame = CGRect(x: 192, y: 428, width: 200, height: 18); status.lineBreakMode = .byTruncatingTail
-        status.stringValue = interrupted ? "录制中断，已保留可用片段。" : ""; content.addSubview(status)
-        save.title = "保存 \(format.ext.uppercased())"; save.target = self; save.action = #selector(saveFile); save.fontSize = 12.5; save.frame = CGRect(x: 398, y: 420, width: 102, height: 32); content.addSubview(save)
-        copy.title = format == .mp4 ? "复制视频" : "复制 GIF"; copy.target = self; copy.action = #selector(copyFile); copy.fontSize = 12.5; copy.frame = CGRect(x: 508, y: 420, width: 118, height: 32); content.addSubview(copy)
+        status.stringValue = interrupted ? t("录制中断，已保留可用片段。", "Interrupted · Kept valid clips.") : ""; content.addSubview(status)
+        save.title = t("保存 \(format.ext.uppercased())", "Save \(format.ext.uppercased())"); save.target = self; save.action = #selector(saveFile); save.fontSize = 12.5; save.frame = CGRect(x: 398, y: 420, width: 102, height: 32); content.addSubview(save)
+        copy.title = format == .mp4 ? t("复制视频", "Copy Video") : t("复制 GIF", "Copy GIF"); copy.target = self; copy.action = #selector(copyFile); copy.fontSize = 12.5; copy.frame = CGRect(x: 508, y: 420, width: 118, height: 32); content.addSubview(copy)
         updateTiming(); window.center()
     }
 

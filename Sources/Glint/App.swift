@@ -42,6 +42,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             }
         }
         refreshMenu(); DesktopCapture.prewarm()
+        NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .glintLanguageChanged, object: nil)
         let loginLaunch = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: AEKeyword(keyAELaunchedAsLogInItem)) != nil
         if !loginLaunch {
             if !conflicts.isEmpty { showSettings() }
@@ -78,10 +79,12 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         settings?.failed = conflicts; settings?.show()
     }
 
+    @objc private func languageChanged() { refreshMenu() }
+
     private func refreshMenu() {
         let capKey = preferences.activeShortcut(.capture)
         menu.apply(capKey, conflicted: conflicts.contains(.capture))
-        status?.button?.toolTip = conflicts.isEmpty ? (capKey.map { "Glint  \($0.display)" } ?? "Glint") : "Glint · 快捷键冲突"
+        status?.button?.toolTip = conflicts.isEmpty ? (capKey.map { "Glint  \($0.display)" } ?? "Glint") : t("Glint · 快捷键冲突", "Glint · Shortcut conflict")
     }
 
     private func start(_ action: ShortcutAction) {
@@ -139,7 +142,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 do {
                     let text = try await TextRecognition.read(img); guard self.session === capture else { return }
                     NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
-                    capture.hintOverride = "已复制识别文字"
+                    capture.hintOverride = t("已复制识别文字", "Text copied")
                 } catch { capture.hintOverride = error.localizedDescription }
                 capture.onChange()
             }
@@ -371,7 +374,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 cfg.capturesAudio = options.sound; cfg.excludesCurrentProcessAudio = true; cfg.captureMicrophone = options.microphone
                 let rec = try RegionRecorder(filter: filter, config: cfg, controls: panel, frameOverlay: border) { [weak self, camera] files, folder, err, discarded in
                     camera?.close(); guard let self else { return }; self.recording = nil; self.restoreSettings()
-                    if discarded { self.showToast("已放弃录制"); return }
+                    if discarded { self.showToast(t("已放弃录制", "Recording discarded")); return }
                     Task {
                         do {
                             let asset = try await MovieExport.joined(files), dur = try await asset.load(.duration).seconds
@@ -409,15 +412,15 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 if p.runModal() == .OK, let u = p.url { _ = try PNGFiles.save(data, in: u.deletingLastPathComponent(), stem: u.deletingPathExtension().lastPathComponent) }
                 else { return false }
             }
-            showToast("已保存 PNG")
+            showToast(t("已保存 PNG", "Saved PNG"))
         } else {
             NSPasteboard.general.clearContents(); guard NSPasteboard.general.setData(data, forType: .png) else { throw CaptureError.output }
             if preferences.copyAndSave,
                let dir = preferences.directory ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first {
                 _ = try PNGFiles.save(data, in: dir, stem: PNGFiles.stem(rule: preferences.rule))
-                showToast("已复制并保存 PNG")
+                showToast(t("已复制并保存 PNG", "Copied & Saved PNG"))
             } else {
-                showToast("已复制到剪贴板")
+                showToast(t("已复制到剪贴板", "Copied to Clipboard"))
             }
         }
         return true

@@ -172,7 +172,7 @@ private final class LivePulseDot: NSView {
 
 private final class ScrollPreviewCard: NSView {
     let imageView = NSImageView()
-    let meta = makeLabel("长图预览", size: 10.5, weight: .semibold, color: .secondaryLabelColor, align: .center, mono: true)
+    let meta = makeLabel(t("长图预览", "Preview"), size: 10.5, weight: .semibold, color: .secondaryLabelColor, align: .center, mono: true)
     private let imgFrame = NSView()
     override var isFlipped: Bool { true }
 
@@ -207,15 +207,15 @@ final class ScrollingCapture: NSObject {
     enum Completion { case ready(CGImage, Bool), edit(CGImage), cancelled, failed(Error) }
     private let maskPanel: NSPanel?, maskView: ScrollMaskView?
     private let panel: NSPanel, previewPanel: NSPanel, previewCard: ScrollPreviewCard
-    private let status = makeLabel("准备拼接…", size: 12, weight: .medium, mono: true)
-    private let copy = ToolbarButton(icon: "checkmark", label: "复制", hint: "复制并退出 (↩)", primary: true)
-    private let save = ToolbarButton(icon: "arrow.down.to.line", label: "保存", hint: "保存 PNG")
-    private let edit = ToolbarButton(icon: "pencil.tip", label: "编辑", hint: "进入标注编辑")
-    private let cancel = ToolbarButton(icon: "xmark", label: "取消", hint: "取消 (Esc)")
-    private let auto = ActionPillButton(title: "自动滚动", symbol: "arrow.down.circle", style: .secondary)
+    private let status = makeLabel(t("准备拼接…", "Ready…"), size: 12, weight: .medium, mono: true)
+    private let copy = ToolbarButton(icon: "checkmark", label: t("复制", "Copy"), hint: t("复制并退出 (↩)", "Copy & close (↩)"), primary: true)
+    private let save = ToolbarButton(icon: "arrow.down.to.line", label: t("保存", "Save"), hint: t("保存 PNG", "Save PNG"))
+    private let edit = ToolbarButton(icon: "pencil.tip", label: t("编辑", "Edit"), hint: t("进入标注编辑", "Annotate"))
+    private let cancel = ToolbarButton(icon: "xmark", label: t("取消", "Cancel"), hint: t("取消 (Esc)", "Cancel (Esc)"))
+    private let auto = ActionPillButton(title: t("自动滚动", "Auto Scroll"), symbol: "arrow.down.circle", style: .secondary)
     private let region: CGRect, assembly = ScrollAssembly()
     private var autoEnabled = false, stationary = 0, hasStitched = false, finishing = false, ended = false
-    private var sampleTask: Task<Void, Never>?, globalKey: Any?, localKey: Any?, lastStatus = "向上或向下滚动"
+    private var sampleTask: Task<Void, Never>?, globalKey: Any?, localKey: Any?, lastStatus = t("向上或向下滚动", "Scroll up or down")
     private let onFinish: (Completion) -> Void
 
     init(frame: CGRect, placement: CGRect, region: CGRect, visible: CGRect,
@@ -224,7 +224,7 @@ final class ScrollingCapture: NSObject {
         if let displayFrame, let regionInDisplay {
             let mp = makeFloatingPanel(rect: displayFrame, ignoresMouse: true, shadow: false)
             let mv = ScrollMaskView(frame: CGRect(origin: .zero, size: displayFrame.size), cutout: regionInDisplay)
-            mv.hint = "缓慢向上或向下滚动页面，或点击「自动滚动」"
+            mv.hint = t("缓慢向上或向下滚动页面，或点击「自动滚动」", "Scroll slowly up or down, or click Auto Scroll")
             mp.contentView = mv; maskPanel = mp; maskView = mv
         } else { maskPanel = nil; maskView = nil }
 
@@ -292,16 +292,18 @@ final class ScrollingCapture: NSObject {
                     case .added:
                         stationary = 0; hasStitched = true; maskView?.hint = nil; maskView?.isWarning = false
                         if let d = await assembly.dimensions() {
-                            lastStatus = "已拼接 \(d.width) × \(d.height)"; previewCard.meta.stringValue = "\(d.width) × \(d.height) px"
+                            lastStatus = t("已拼接 \(d.width) × \(d.height)", "Stitched \(d.width) × \(d.height)")
+                            previewCard.meta.stringValue = "\(d.width) × \(d.height) px"
                         }
                         status.stringValue = lastStatus; await updateThumbnail()
                     case .unchanged:
                         maskView?.isWarning = false; if hasStitched { maskView?.hint = nil }; status.stringValue = lastStatus
-                        if autoEnabled { stationary += 1; if stationary > 8 { stopAuto(); status.stringValue = "已到达底部" } }
+                        if autoEnabled { stationary += 1; if stationary > 8 { stopAuto(); status.stringValue = t("已到达底部", "Reached bottom") } }
                     case .unaligned:
-                        stopAuto(); status.stringValue = "滚动过快，请稍慢"; maskView?.isWarning = true; maskView?.hint = "滚动过快，请稍慢或直接完成"
+                        stopAuto(); status.stringValue = t("滚动过快，请稍慢", "Scrolling too fast")
+                        maskView?.isWarning = true; maskView?.hint = t("滚动过快，请稍慢或直接完成", "Scroll slower or finish now")
                     case .limit:
-                        stopAuto(); status.stringValue = "已达长度上限"; maskView?.hint = nil; return
+                        stopAuto(); status.stringValue = t("已达长度上限", "Max height reached"); maskView?.hint = nil; return
                     }
                     if autoEnabled { advancePage() }
                     try await Task.sleep(for: .milliseconds(80))
@@ -328,13 +330,13 @@ final class ScrollingCapture: NSObject {
     @objc private func toggleAuto() {
         if autoEnabled { stopAuto(); return }
         guard AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) else {
-            status.stringValue = "需辅助功能权限，可手动滚动"; return
+            status.stringValue = t("需辅助功能权限，可手动滚动", "Needs Accessibility · Scroll manually"); return
         }
         autoEnabled = true; stationary = 0; maskView?.hint = nil
-        auto.title = "停止滚动"; auto.symbolName = "stop.circle"; auto.activeHighlight = true; advancePage()
+        auto.title = t("停止滚动", "Stop"); auto.symbolName = "stop.circle"; auto.activeHighlight = true; advancePage()
     }
 
-    private func stopAuto() { autoEnabled = false; auto.title = "自动滚动"; auto.symbolName = "arrow.down.circle"; auto.activeHighlight = false }
+    private func stopAuto() { autoEnabled = false; auto.title = t("自动滚动", "Auto Scroll"); auto.symbolName = "arrow.down.circle"; auto.activeHighlight = false }
     private func advancePage() {
         let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -Int32(min(96, max(44, region.height / 5))), wheel2: 0, wheel3: 0)
         e?.location = CGPoint(x: region.midX, y: region.midY); e?.post(tap: .cghidEventTap)

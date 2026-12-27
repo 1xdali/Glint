@@ -57,7 +57,7 @@ private final class PinContentView: HoverView {
         controls.alphaValue = 0; controls.wantsLayer = true; controls.layer?.cornerRadius = 13
         controls.layer?.backgroundColor = NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.82).cgColor
         addSubview(controls)
-        for (sym, tip, x, act) in [("doc.on.doc", "复制图片", 5, #selector(triggerCopy)), ("xmark", "关闭钉图 (Esc)", 31, #selector(triggerClose))] as [(String, String, CGFloat, Selector)] {
+        for (sym, tip, x, act) in [("doc.on.doc", t("复制图片", "Copy image"), 5, #selector(triggerCopy)), ("xmark", t("关闭钉图 (Esc)", "Close pin (Esc)"), 31, #selector(triggerClose))] as [(String, String, CGFloat, Selector)] {
             let b = NSButton(image: symbol(sym, tip, size: 11, weight: .semibold) ?? NSImage(), target: self, action: act)
             b.isBordered = false; b.contentTintColor = .white; b.toolTip = tip; b.frame = CGRect(x: x, y: 2, width: 22, height: 22); controls.addSubview(b)
         }
@@ -79,7 +79,7 @@ private final class PinContentView: HoverView {
     override func scrollWheel(with e: NSEvent) { if abs(e.scrollingDeltaY) > 0.1 { onZoom(e.scrollingDeltaY > 0 ? 1 : -1) } }
     override func menu(for e: NSEvent) -> NSMenu? {
         let m = NSMenu()
-        for (t, a) in [("复制图片", #selector(triggerCopy)), ("保存 PNG…", #selector(triggerSave)), ("-", nil), ("关闭钉图", #selector(triggerClose))] as [(String, Selector?)] {
+        for (t, a) in [(t("复制图片", "Copy Image"), #selector(triggerCopy)), (t("保存 PNG…", "Save PNG…"), #selector(triggerSave)), ("-", nil), (t("关闭钉图", "Close Pin"), #selector(triggerClose))] as [(String, Selector?)] {
             if let a { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; m.addItem(i) } else { m.addItem(.separator()) }
         }
         return m

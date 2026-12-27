@@ -3,7 +3,7 @@ import Carbon
 
 enum ShortcutAction: UInt32, CaseIterable {
     case display = 1, capture
-    var title: String { self == .display ? "全屏截图" : "截图工具" }
+    var title: String { self == .display ? t("全屏截图", "Fullscreen") : t("截图工具", "Capture") }
     var defaultKey: Shortcut {
         Shortcut(code: UInt32(kVK_ANSI_A), modifiers: UInt32(cmdKey | shiftKey | (self == .display ? optionKey : 0)), label: "A")
     }
@@ -78,10 +78,26 @@ final class ShortcutRegistry {
     }
 }
 
+enum GlintLanguage: String, CaseIterable {
+    case zh, en
+    var shortLabel: String { self == .zh ? "中" : "EN" }
+}
+
+func t(_ zh: String, _ en: String) -> String {
+    GlintTheme.currentLanguage == .en ? en : zh
+}
+
 enum GlintAccent: String, CaseIterable {
     case blue, indigo, emerald, amber, coral, graphite
     var title: String {
-        switch self { case .blue: return "海蓝"; case .indigo: return "靛紫"; case .emerald: return "翠绿"; case .amber: return "琥珀"; case .coral: return "珊瑚"; case .graphite: return "石墨" }
+        switch self {
+        case .blue: return t("海蓝", "Azure")
+        case .indigo: return t("靛紫", "Indigo")
+        case .emerald: return t("翠绿", "Emerald")
+        case .amber: return t("琥珀", "Amber")
+        case .coral: return t("珊瑚", "Coral")
+        case .graphite: return t("石墨", "Graphite")
+        }
     }
     var primary: NSColor {
         switch self {
@@ -105,12 +121,20 @@ enum GlintAccent: String, CaseIterable {
     }
 }
 
-extension Notification.Name { static let glintAccentChanged = Notification.Name("org.glint.accent-changed") }
+extension Notification.Name {
+    static let glintAccentChanged = Notification.Name("org.glint.accent-changed")
+    static let glintLanguageChanged = Notification.Name("org.glint.language-changed")
+}
 
 final class Preferences {
     static let defaultRule = "Glint {date} {time}"
     private let defaults: UserDefaults
     init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    var language: GlintLanguage {
+        get { defaults.string(forKey: "app-language").flatMap(GlintLanguage.init(rawValue:)) ?? .zh }
+        set { defaults.set(newValue.rawValue, forKey: "app-language"); NotificationCenter.default.post(name: .glintLanguageChanged, object: newValue) }
+    }
 
     var accent: GlintAccent {
         get { defaults.string(forKey: "accent-color").flatMap(GlintAccent.init(rawValue:)) ?? .blue }

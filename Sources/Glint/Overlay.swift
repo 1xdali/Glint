@@ -302,7 +302,7 @@ private final class OverlayCanvasView: NSView {
             }
             if session.gesture == nil && (output == nil || session.hintOverride != nil || (session.mode == .record && session.validSelection == nil)) {
                 let bar = shelfFrameProvider()
-                let txt = session.hintOverride ?? (session.mode.hint + "  ·  Esc 取消")
+                let txt = session.hintOverride ?? (session.mode.hint + t("  ·  Esc 取消", "  ·  Esc to cancel"))
                 let w = (txt as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium)]).width + 22
                 drawPill(txt, mono: false, size: 11.5, alpha: 0.78, radius: 12,
                          at: CGPoint(x: max(8, min(bar.midX - w / 2, bounds.width - w - 8)), y: bar.minY > 36 ? bar.minY - 32 : bar.maxY + 8))
