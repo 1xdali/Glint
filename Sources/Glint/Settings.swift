@@ -47,7 +47,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         cards.removeAll(); accentBtns.removeAll()
         window.title = t("Glint 设置", "Glint")
 
-        let close = SettingsCloseButton(frame: CGRect(x: L.m + 3, y: 5, width: 22, height: 22))
+        let hy: CGFloat = 34
+        let close = SettingsCloseButton(frame: CGRect(x: L.w - L.m - 26, y: hy + 2, width: 26, height: 26))
         close.target = window
         close.action = #selector(NSWindow.close)
         close.keyEquivalent = "w"
@@ -57,7 +58,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         content.addSubview(close)
 
         // Brand and language
-        let hy: CGFloat = 34
         let iconView = NSImageView(image: GlintIcon.selected.image(size: 64))
         iconView.imageScaling = .scaleProportionallyUpOrDown; iconView.frame = CGRect(x: L.m, y: hy, width: 30, height: 30)
         content.addSubview(iconView)
@@ -69,7 +69,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
             guard let self, self.preferences.language != lang else { return }
             self.preferences.language = lang; self.rebuildUI()
         }
-        langPill.frame = CGRect(x: L.w - L.m - 58, y: hy + 3, width: 58, height: 24)
+        langPill.frame = CGRect(x: close.frame.minX - 10 - 58, y: hy + 3, width: 58, height: 24)
         content.addSubview(langPill)
 
         // 2. 2-Up Minimal Shortcut Cards (title + keycaps only — zero filler prose)
@@ -294,12 +294,13 @@ private final class SettingsCloseButton: HoverButton {
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let active = hover || isHighlighted
-        (active ? GlintTheme.controlHover : GlintTheme.controlFill).setFill()
-        NSBezierPath(ovalIn: bounds).fill()
+        if hover || isHighlighted {
+            (isHighlighted ? GlintTheme.controlHover : GlintTheme.controlFill).setFill()
+            rounded(bounds, 6).fill()
+        }
 
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let half: CGFloat = 3
+        let half: CGFloat = 3.5
         let cross = NSBezierPath()
         cross.move(to: CGPoint(x: center.x - half, y: center.y - half))
         cross.line(to: CGPoint(x: center.x + half, y: center.y + half))
@@ -307,7 +308,7 @@ private final class SettingsCloseButton: HoverButton {
         cross.line(to: CGPoint(x: center.x - half, y: center.y + half))
         cross.lineWidth = 1.45
         cross.lineCapStyle = .round
-        (active ? NSColor.labelColor : .secondaryLabelColor).setStroke()
+        (hover || isHighlighted ? NSColor.labelColor : .secondaryLabelColor).setStroke()
         cross.stroke()
     }
 }
