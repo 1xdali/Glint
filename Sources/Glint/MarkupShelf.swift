@@ -256,14 +256,30 @@ private final class TextStyleButton: HoverButton {
         let dark = GlintTheme.isDark(effectiveAppearance), accent = dark ? frameBlue : glintBlue
         if chosen { accent.withAlphaComponent(dark ? 0.22 : 0.12).setFill(); rounded(bounds, 7).fill() }
         else if hover { NSColor.labelColor.withAlphaComponent(0.08).setFill(); rounded(bounds, 7).fill() }
-        let fg: NSColor = chosen ? accent : .labelColor, font = NSFont(name: "TimesNewRomanPS-BoldMT", size: 19) ?? .systemFont(ofSize: 16, weight: .bold)
-        let sz = ("T" as NSString).size(withAttributes: [.font: font]), pt = CGPoint(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2)
+        let ink: NSColor = chosen ? accent : .labelColor
+        let glyph = NSBezierPath()
+        let x = bounds.midX, y = bounds.midY
+        let contour: [(CGFloat, CGFloat)] = [
+            (-7, -7), (7, -7), (7, -2.8), (5.2, -2.8), (5.2, -5),
+            (1.15, -5), (1.15, 5), (3.7, 5), (3.7, 7), (-3.7, 7),
+            (-3.7, 5), (-1.15, 5), (-1.15, -5), (-5.2, -5), (-5.2, -2.8), (-7, -2.8)
+        ]
+        glyph.move(to: CGPoint(x: x - 7, y: y + (isFlipped ? -7 : 7)))
+        for (dx, dy) in contour.dropFirst() {
+            glyph.line(to: CGPoint(x: x + dx, y: y + (isFlipped ? dy : -dy)))
+        }
+        glyph.close()
+
         switch style {
-        case .plain: ("T" as NSString).draw(at: pt, withAttributes: [.font: font, .foregroundColor: fg])
+        case .plain:
+            ink.setFill(); glyph.fill()
         case .filled:
-            fg.setFill(); rounded(bounds.insetBy(dx: 4, dy: 4), 4).fill()
-            ("T" as NSString).draw(at: pt, withAttributes: [.font: font, .foregroundColor: dark ? NSColor(srgbRed: 0.10, green: 0.12, blue: 0.16, alpha: 1) : .white])
-        case .outlined: ("T" as NSString).draw(at: pt, withAttributes: [.font: font, .foregroundColor: NSColor.clear, .strokeColor: fg, .strokeWidth: 2.4])
+            ink.setFill(); rounded(bounds.insetBy(dx: 3.5, dy: 3.5), 4).fill()
+            GlintTheme.hudSurface.setFill(); glyph.fill()
+        case .outlined:
+            ink.setStroke()
+            glyph.lineWidth = 1.25; glyph.lineJoinStyle = .round
+            glyph.stroke()
         }
     }
 }

@@ -3,7 +3,7 @@ import ServiceManagement
 
 @MainActor
 final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
-    private enum L { static let w: CGFloat = 500, h: CGFloat = 436, m: CGFloat = 20, inner: CGFloat = 460 }
+    private enum L { static let w: CGFloat = 500, h: CGFloat = 513, m: CGFloat = 20, inner: CGFloat = 460 }
     let window: NSWindow, content: NSView, preferences: Preferences
     var register: (Shortcut, ShortcutAction) -> Bool = { _, _ in false }
     var onClearShortcut: (ShortcutAction) -> Void = { _ in }
@@ -12,7 +12,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 
     private let permissionCheck: () -> Bool
     private var permBtn = PermissionInlineLink(), langPill = LanguageSegmentPill()
-    private var cards: [ShortcutAction: ShortcutSettingsRow] = [:]
+    private var cards: [ShortcutAction: ShortcutBentoCard] = [:]
     private var dirPath = makeLabel("", size: 12, color: .secondaryLabelColor, align: .right)
     private var dirChoose = ActionPillButton(title: "", style: .secondary)
     private var resetDir = NSButton(), ruleField = NSTextField()
@@ -46,15 +46,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         cards.removeAll(); accentBtns.removeAll()
         window.title = t("Glint 设置", "Glint")
 
-        let hy: CGFloat = 35
-        let title = makeLabel(t("设置", "Settings"), size: 19, weight: .semibold,
-                              frame: CGRect(x: L.m, y: hy, width: 144, height: 25))
+        // Brand and language
+        let hy: CGFloat = 34
+        let iconView = NSImageView(image: GlintIcon.selected.image(size: 64))
+        iconView.imageScaling = .scaleProportionallyUpOrDown; iconView.frame = CGRect(x: L.m, y: hy, width: 30, height: 30)
+        content.addSubview(iconView)
+        let title = makeLabel("Glint", size: 15.5, weight: .semibold, frame: CGRect(x: L.m + 38, y: hy + 5, width: 42, height: 20))
         content.addSubview(title)
-
-        permBtn = PermissionInlineLink()
-        permBtn.target = self; permBtn.action = #selector(openPerm)
-        permBtn.frame = CGRect(x: L.w - L.m - 188, y: hy + 3, width: 122, height: 24)
-        content.addSubview(permBtn)
 
         langPill = LanguageSegmentPill(current: preferences.language)
         langPill.onSelect = { [weak self] lang in
@@ -64,19 +62,20 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         langPill.frame = CGRect(x: L.w - L.m - 58, y: hy + 3, width: 58, height: 24)
         content.addSubview(langPill)
 
-        let panel = CraftCardView(frame: CGRect(x: L.m, y: 70, width: L.inner, height: 332))
-        content.addSubview(panel)
+        // 2. 2-Up Minimal Shortcut Cards (title + keycaps only — zero filler prose)
+        let cardW = (L.inner - 10) / 2
         for (i, (act, icon)) in [(.capture, "crop"), (.display, "viewfinder")].enumerated() as EnumeratedSequence<[(ShortcutAction, String)]> {
-            let c = ShortcutSettingsRow(title: act.title, symbol: icon, shortcut: preferences.activeShortcut(act)?.display)
-            c.frame = CGRect(x: 1, y: CGFloat(i) * 42, width: L.inner - 2, height: 42)
+            let c = ShortcutBentoCard(title: act.title, symbol: icon, shortcut: preferences.activeShortcut(act)?.display)
+            c.frame = CGRect(x: L.m + CGFloat(i) * (cardW + 10), y: 80, width: cardW, height: 74)
             c.onRecord = { [weak self] in self?.startRecording(act) }
             c.onReset = { [weak self] in self?.resetShortcut(act) }
             c.onClear = { [weak self] in self?.clearShortcut(act) }
-            panel.addSubview(c); cards[act] = c
-            panel.addSubview(HairlineView(frame: CGRect(x: 15, y: CGFloat(i + 1) * 42, width: L.inner - 30, height: 1)))
+            content.addSubview(c); cards[act] = c
         }
 
-        let sCard = SettingsRowsView(frame: CGRect(x: 0, y: 84, width: L.inner, height: 158)); panel.addSubview(sCard)
+        // 3. Storage Card (3 crisp rows)
+        let sCard = CraftCardView(frame: CGRect(x: L.m, y: 166, width: L.inner, height: 158)); content.addSubview(sCard)
+        // Row A: Save Location
         sCard.addSubview(DuotoneIconView(name: "folder", frame: CGRect(x: 15, y: 14, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("保存位置", "Location"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 13, width: 72, height: 18)))
         dirPath = makeLabel("", size: 12, color: .secondaryLabelColor, align: .right)
@@ -89,6 +88,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         sCard.addSubview(resetDir)
         sCard.addSubview(HairlineView(frame: CGRect(x: 15, y: 44, width: L.inner - 30, height: 1)))
 
+        // Row B: File Naming
         sCard.addSubview(DuotoneIconView(name: "doc.text", frame: CGRect(x: 15, y: 58, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("文件命名", "Naming"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 57, width: 72, height: 18)))
         let well = InputWellView(frame: CGRect(x: 114, y: 54, width: L.inner - 128, height: 26)); sCard.addSubview(well)
@@ -104,6 +104,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         example.lineBreakMode = .byTruncatingMiddle; example.frame = CGRect(x: 116, y: 88, width: dateChip.frame.minX - 124, height: 14); sCard.addSubview(example)
         sCard.addSubview(HairlineView(frame: CGRect(x: 15, y: 113, width: L.inner - 30, height: 1)))
 
+        // Row C: Save on Copy (clean single-line row!)
         let csy: CGFloat = 113
         sCard.addSubview(DuotoneIconView(name: "arrow.down.to.line", frame: CGRect(x: 15, y: csy + 14, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("复制时同时保存", "Save on Copy"), size: 13, weight: .medium, frame: CGRect(x: 40, y: csy + 13, width: 180, height: 18)))
@@ -112,8 +113,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         copySaveSwitch.state = preferences.copyAndSave ? .on : .off
         copySaveSwitch.target = self; copySaveSwitch.action = #selector(toggleCopySave); sCard.addSubview(copySaveSwitch)
 
-        let sysCard = SettingsRowsView(frame: CGRect(x: 0, y: 242, width: L.inner, height: 90)); panel.addSubview(sysCard)
-        sysCard.addSubview(HairlineView(frame: CGRect(x: 15, y: 0, width: L.inner - 30, height: 1)))
+        // Appearance, permission, and startup
+        let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 336, width: L.inner, height: 135)); content.addSubview(sysCard)
         sysCard.addSubview(DuotoneIconView(name: "paintpalette", tinted: true, frame: CGRect(x: 15, y: 14, width: 17, height: 17)))
         sysCard.addSubview(makeLabel(t("主题色", "Accent"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 13, width: 120, height: 18)))
         let accents = GlintAccent.allCases, sx = L.inner - 15 - CGFloat(accents.count) * 26 + 4
@@ -123,7 +124,17 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         }
         sysCard.addSubview(HairlineView(frame: CGRect(x: 15, y: 45, width: L.inner - 30, height: 1)))
 
-        let ly: CGFloat = 45
+        let permissionY: CGFloat = 45
+        sysCard.addSubview(DuotoneIconView(name: "record.circle", frame: CGRect(x: 15, y: permissionY + 14, width: 17, height: 17)))
+        sysCard.addSubview(makeLabel(t("屏幕录制", "Screen Recording"), size: 13, weight: .medium,
+                                     frame: CGRect(x: 40, y: permissionY + 13, width: 170, height: 18)))
+        permBtn = PermissionInlineLink()
+        permBtn.target = self; permBtn.action = #selector(openPerm)
+        permBtn.frame = CGRect(x: L.inner - 137, y: permissionY + 10, width: 122, height: 24)
+        sysCard.addSubview(permBtn)
+        sysCard.addSubview(HairlineView(frame: CGRect(x: 15, y: 90, width: L.inner - 30, height: 1)))
+
+        let ly: CGFloat = 90
         sysCard.addSubview(DuotoneIconView(name: "power", frame: CGRect(x: 15, y: ly + 14, width: 17, height: 17)))
         sysCard.addSubview(makeLabel(t("登录时启动", "Launch at Login"), size: 13, weight: .medium, frame: CGRect(x: 40, y: ly + 13, width: 160, height: 18)))
         loginSwitch = NSSwitch(); loginSwitch.controlSize = .small; loginSwitch.sizeToFit()
@@ -136,10 +147,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
                                 frame: CGRect(x: 200, y: ly + 14, width: loginApproval.frame.minX - 208, height: 16))
         loginStatus.lineBreakMode = .byTruncatingTail; sysCard.addSubview(loginStatus)
 
+        // 5. Whisper-Quiet Footer (Guide link + version only)
         let guideLink = FooterLinkButton(title: t("引导", "Guide"), target: self, action: #selector(openGuide))
-        guideLink.frame = CGRect(x: L.m - 2, y: 406, width: 64, height: 22); content.addSubview(guideLink)
+        guideLink.frame = CGRect(x: L.m - 2, y: 481, width: 64, height: 22); content.addSubview(guideLink)
         content.addSubview(makeLabel("v\(Self.appVersion) (\(Self.appBuild))", size: 11, color: .tertiaryLabelColor, align: .right, mono: true,
-                                     frame: CGRect(x: L.w - L.m - 120, y: 409, width: 120, height: 16)))
+                                     frame: CGRect(x: L.w - L.m - 120, y: 484, width: 120, height: 16)))
 
         refreshAccent(); refreshShortcuts(); permBtn.granted = permissionCheck(); refreshLogin(); updateExample(persist: false); refreshDirectory()
     }
@@ -259,10 +271,6 @@ private final class CraftCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) { GlintTheme.windowCanvas.setFill(); bounds.fill() }
 }
 
-private final class SettingsRowsView: NSView {
-    override var isFlipped: Bool { true }
-}
-
 private final class CraftCardView: NSView {
     override var isFlipped: Bool { true }
     override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; layer?.masksToBounds = false }
@@ -314,7 +322,7 @@ private final class LanguageSegmentPill: HoverView {
     }
 }
 
-private final class ShortcutSettingsRow: HoverView {
+private final class ShortcutBentoCard: HoverView {
     let titleText: String, iconName: String
     var onRecord: () -> Void = {}, onReset: () -> Void = {}, onClear: () -> Void = {}
     private var shortcutValue: String?, isRecording = false, hintText: String?, keycaps: KeycapRow?
@@ -336,18 +344,17 @@ private final class ShortcutSettingsRow: HoverView {
     func update(shortcut: String?, recording: Bool, canReset: Bool, hint: String?) {
         shortcutValue = shortcut; isRecording = recording; hintText = hint
         resetBtn.isHidden = !canReset || recording; clearBtn.isHidden = shortcut == nil || recording || !hover
-        rebuildKeycaps(); needsLayout = true; needsDisplay = true
+        rebuildKeycaps(); needsDisplay = true
     }
     private func rebuildKeycaps() {
         keycaps?.removeFromSuperview()
         guard !isRecording, let shortcutValue else { keycaps = nil; return }
-        let r = KeycapRow(shortcut: shortcutValue, height: 24, fontSize: 11.5); r.frame.origin = CGPoint(x: bounds.width - 14 - r.frame.width, y: 9); addSubview(r); keycaps = r
+        let r = KeycapRow(shortcut: shortcutValue, height: 24, fontSize: 11.5); r.frame.origin = CGPoint(x: 14, y: 38); addSubview(r); keycaps = r
     }
     override func layout() {
         super.layout()
-        let controlsEnd = (keycaps?.frame.minX ?? bounds.width - 55) - 6
-        resetBtn.frame = CGRect(x: controlsEnd - 18, y: 12, width: 18, height: 18)
-        clearBtn.frame = CGRect(x: controlsEnd - (resetBtn.isHidden ? 18 : 38), y: 12, width: 18, height: 18)
+        resetBtn.frame = CGRect(x: bounds.width - 26, y: 11, width: 18, height: 18)
+        clearBtn.frame = CGRect(x: resetBtn.isHidden ? bounds.width - 26 : bounds.width - 46, y: 11, width: 18, height: 18)
     }
     override func mouseEntered(with e: NSEvent) { super.mouseEntered(with: e); clearBtn.isHidden = shortcutValue == nil || isRecording; layout() }
     override func mouseExited(with e: NSEvent) { super.mouseExited(with: e); clearBtn.isHidden = true }
@@ -360,38 +367,43 @@ private final class ShortcutSettingsRow: HoverView {
     @objc private func triggerClear() { onClear() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let dark = GlintTheme.isDark(effectiveAppearance), accent = dark ? frameBlue : glintBlue
-        if hover || isRecording {
-            (isRecording ? accent.withAlphaComponent(0.10) : NSColor.labelColor.withAlphaComponent(0.04)).setFill()
-            rounded(bounds.insetBy(dx: 5, dy: 3), 6).fill()
-        }
+        let dark = GlintTheme.isDark(effectiveAppearance), s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 10), accent = dark ? frameBlue : glintBlue
+        let fill: NSColor = isRecording ? (dark ? NSColor(srgbRed: 0.11, green: 0.12, blue: 0.15, alpha: 1) : .white)
+            : (hover ? (dark ? NSColor(srgbRed: 0.115, green: 0.120, blue: 0.138, alpha: 1) : .white) : GlintTheme.cardFill)
+        let border: NSColor = isRecording ? accent.withAlphaComponent(0.85)
+            : (hover ? (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.14)) : GlintTheme.cardBorder)
+        fill.setFill(); s.fill(); border.setStroke(); s.lineWidth = isRecording ? 1.5 : 1; s.stroke()
+        if dark { NSColor.white.withAlphaComponent(0.055).setFill(); CGRect(x: 10, y: 1, width: bounds.width - 20, height: 0.8).fill() }
 
-        _ = DuotoneIcons.draw(iconName, in: CGRect(x: 14, y: 13, width: 17, height: 17),
-                              primary: isRecording ? accent : .secondaryLabelColor, secondaryAlpha: 0.18)
-        (titleText as NSString).draw(at: CGPoint(x: 39, y: 13), withAttributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor
-        ])
-        let status = hintText ?? (shortcutValue == nil ? t("未设置", "None") : nil)
-        if let status {
-            let label = status as NSString
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-                .foregroundColor: isRecording ? accent : hintText == nil ? NSColor.secondaryLabelColor : glintRed
-            ]
-            let width = label.size(withAttributes: attrs).width
-            let trailing: CGFloat = hintText != nil && shortcutValue != nil && !isRecording
-                ? clearBtn.frame.minX - 5 : bounds.width - 14
-            label.draw(at: CGPoint(x: trailing - width, y: 14), withAttributes: attrs)
+        _ = DuotoneIcons.draw(iconName, in: CGRect(x: 14, y: 12, width: 16, height: 16), primary: isRecording ? accent : .secondaryLabelColor, secondaryAlpha: isRecording ? 0.28 : 0.16)
+        (titleText as NSString).draw(at: CGPoint(x: 35, y: 12), withAttributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        if isRecording {
+            ((hintText ?? t("按下组合键…", "Press keys…")) as NSString).draw(at: CGPoint(x: 14, y: 42),
+                withAttributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: accent])
+        } else if let hintText {
+            (hintText as NSString).draw(at: CGPoint(x: bounds.width - 14 - (hintText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10.5)]).width, y: 44),
+                                        withAttributes: [.font: NSFont.systemFont(ofSize: 10.5), .foregroundColor: glintRed])
+        } else if shortcutValue == nil {
+            let lbl = t("未设置", "None") as NSString
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
+            let sz = lbl.size(withAttributes: attrs)
+            GlintTheme.controlFill.setFill(); rounded(CGRect(x: 14, y: 38, width: sz.width + 16, height: 24), 6).fill()
+            lbl.draw(at: CGPoint(x: 22, y: 38 + (24 - sz.height) / 2), withAttributes: attrs)
         }
     }
 }
 
 private final class PermissionInlineLink: HoverButton {
-    var granted = false { didSet { needsDisplay = true } }
+    var granted = false {
+        didSet {
+            setAccessibilityLabel(granted ? t("屏幕录制已授权", "Screen recording authorized") : t("开启屏幕录制权限", "Grant screen recording access"))
+            needsDisplay = true
+        }
+    }
     init() { super.init(frame: .zero); isBordered = false }; required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         let dark = GlintTheme.isDark(effectiveAppearance)
-        let label = granted ? t("已授权", "Ready") : t("开启权限 →", "Grant →")
+        let label = granted ? t("已授权", "Authorized") : t("开启权限 →", "Grant →")
         let dotColor = granted ? glintGreen : NSColor(srgbRed: 0.92, green: 0.56, blue: 0.12, alpha: 1)
         let textColor: NSColor = granted ? .secondaryLabelColor : (hover ? glintBlue : NSColor(srgbRed: 0.85, green: 0.48, blue: 0.08, alpha: 1))
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: textColor]
