@@ -47,8 +47,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
         cards.removeAll(); accentBtns.removeAll()
         window.title = t("Glint 设置", "Glint")
 
-        let hy: CGFloat = 34
-        let close = SettingsCloseButton(frame: CGRect(x: L.w - L.m - 26, y: hy + 2, width: 26, height: 26))
+        let hy: CGFloat = 29
+        let close = SettingsCloseButton(frame: CGRect(x: L.m, y: hy + 2, width: 26, height: 26))
         close.target = window
         close.action = #selector(NSWindow.close)
         close.keyEquivalent = "w"
@@ -59,9 +59,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
 
         // Brand and language
         let iconView = NSImageView(image: GlintIcon.selected.image(size: 64))
-        iconView.imageScaling = .scaleProportionallyUpOrDown; iconView.frame = CGRect(x: L.m, y: hy, width: 30, height: 30)
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.frame = CGRect(x: close.frame.maxX + 8, y: hy, width: 30, height: 30)
         content.addSubview(iconView)
-        let title = makeLabel("Glint", size: 15.5, weight: .semibold, frame: CGRect(x: L.m + 38, y: hy + 5, width: 42, height: 20))
+        let title = makeLabel("Glint", size: 15.5, weight: .semibold,
+                              frame: CGRect(x: iconView.frame.maxX + 5, y: hy + 5, width: 48, height: 20))
         content.addSubview(title)
 
         langPill = LanguageSegmentPill(current: preferences.language)
@@ -69,14 +71,14 @@ final class SettingsController: NSObject, NSWindowDelegate, NSTextFieldDelegate 
             guard let self, self.preferences.language != lang else { return }
             self.preferences.language = lang; self.rebuildUI()
         }
-        langPill.frame = CGRect(x: close.frame.minX - 10 - 58, y: hy + 3, width: 58, height: 24)
+        langPill.frame = CGRect(x: L.w - L.m - 58, y: hy + 3, width: 58, height: 24)
         content.addSubview(langPill)
 
         // 2. 2-Up Minimal Shortcut Cards (title + keycaps only — zero filler prose)
         let cardW = (L.inner - 10) / 2
         for (i, (act, icon)) in [(.capture, "crop"), (.display, "viewfinder")].enumerated() as EnumeratedSequence<[(ShortcutAction, String)]> {
             let c = ShortcutBentoCard(title: act.title, symbol: icon, shortcut: preferences.activeShortcut(act)?.display)
-            c.frame = CGRect(x: L.m + CGFloat(i) * (cardW + 10), y: 80, width: cardW, height: 74)
+            c.frame = CGRect(x: L.m + CGFloat(i) * (cardW + 10), y: 74, width: cardW, height: 80)
             c.onRecord = { [weak self] in self?.startRecording(act) }
             c.onReset = { [weak self] in self?.resetShortcut(act) }
             c.onClear = { [weak self] in self?.clearShortcut(act) }
@@ -294,22 +296,18 @@ private final class SettingsCloseButton: HoverButton {
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        if hover || isHighlighted {
-            (isHighlighted ? GlintTheme.controlHover : GlintTheme.controlFill).setFill()
-            rounded(bounds, 6).fill()
+        let shape = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 6)
+        let active = hover || isHighlighted
+        (isHighlighted ? GlintTheme.controlHover : hover ? GlintTheme.controlFill : GlintTheme.cardFill).setFill()
+        shape.fill()
+        GlintTheme.controlBorder.setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+        if let glyph = symbol("xmark", "", size: 10, weight: .semibold) {
+            let rect = CGRect(x: bounds.midX - glyph.size.width / 2, y: bounds.midY - glyph.size.height / 2,
+                              width: glyph.size.width, height: glyph.size.height)
+            drawTinted(glyph, in: rect, color: active ? .labelColor : .secondaryLabelColor)
         }
-
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let half: CGFloat = 3.5
-        let cross = NSBezierPath()
-        cross.move(to: CGPoint(x: center.x - half, y: center.y - half))
-        cross.line(to: CGPoint(x: center.x + half, y: center.y + half))
-        cross.move(to: CGPoint(x: center.x + half, y: center.y - half))
-        cross.line(to: CGPoint(x: center.x - half, y: center.y + half))
-        cross.lineWidth = 1.45
-        cross.lineCapStyle = .round
-        (hover || isHighlighted ? NSColor.labelColor : .secondaryLabelColor).setStroke()
-        cross.stroke()
     }
 }
 
@@ -396,7 +394,9 @@ private final class ShortcutBentoCard: HoverView {
     private func rebuildKeycaps() {
         keycaps?.removeFromSuperview()
         guard !isRecording, let shortcutValue else { keycaps = nil; return }
-        let r = KeycapRow(shortcut: shortcutValue, height: 24, fontSize: 11.5); r.frame.origin = CGPoint(x: 14, y: 38); addSubview(r); keycaps = r
+        let r = KeycapRow(shortcut: shortcutValue, height: 28, fontSize: 13)
+        r.frame.origin = CGPoint(x: 14, y: 39)
+        addSubview(r); keycaps = r
     }
     override func layout() {
         super.layout()
@@ -417,13 +417,15 @@ private final class ShortcutBentoCard: HoverView {
         let dark = GlintTheme.isDark(effectiveAppearance), s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 10), accent = dark ? frameBlue : glintBlue
         let fill: NSColor = isRecording ? (dark ? NSColor(srgbRed: 0.11, green: 0.12, blue: 0.15, alpha: 1) : .white)
             : (hover ? (dark ? NSColor(srgbRed: 0.115, green: 0.120, blue: 0.138, alpha: 1) : .white) : GlintTheme.cardFill)
-        let border: NSColor = isRecording ? accent.withAlphaComponent(0.85)
-            : (hover ? (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.14)) : GlintTheme.cardBorder)
-        fill.setFill(); s.fill(); border.setStroke(); s.lineWidth = isRecording ? 1.5 : 1; s.stroke()
+        let washAlpha: CGFloat = hover || isRecording ? (dark ? 0.15 : 0.085) : (dark ? 0.10 : 0.045)
+        let border = accent.withAlphaComponent(isRecording ? 0.85 : hover ? 0.50 : 0.32)
+        fill.setFill(); s.fill()
+        accent.withAlphaComponent(washAlpha).setFill(); s.fill()
+        border.setStroke(); s.lineWidth = isRecording ? 1.5 : 1; s.stroke()
         if dark { NSColor.white.withAlphaComponent(0.055).setFill(); CGRect(x: 10, y: 1, width: bounds.width - 20, height: 0.8).fill() }
 
-        _ = DuotoneIcons.draw(iconName, in: CGRect(x: 14, y: 12, width: 16, height: 16), primary: isRecording ? accent : .secondaryLabelColor, secondaryAlpha: isRecording ? 0.28 : 0.16)
-        (titleText as NSString).draw(at: CGPoint(x: 35, y: 12), withAttributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        _ = DuotoneIcons.draw(iconName, in: CGRect(x: 14, y: 12, width: 18, height: 18), primary: accent)
+        (titleText as NSString).draw(at: CGPoint(x: 38, y: 12), withAttributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor])
         if isRecording {
             ((hintText ?? t("按下组合键…", "Press keys…")) as NSString).draw(at: CGPoint(x: 14, y: 42),
                 withAttributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: accent])
