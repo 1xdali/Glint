@@ -37,7 +37,7 @@ enum Preview {
                     session.activate(m); overlay.refresh(); try save(overlay, app, directory.appendingPathComponent("\(m).png"))
                 }
             }
-            try save(settings.content, app, directory.appendingPathComponent("settings-\(sfx).png"), bg: true)
+            try saveSettings(settings, app, directory.appendingPathComponent("settings-\(sfx).png"))
             try save(menuView, app, directory.appendingPathComponent("menu-\(sfx).png"), bg: true)
             try save(welcome.content, app, directory.appendingPathComponent("welcome-\(sfx).png"), bg: true)
             try save(authWelcome.content, app, directory.appendingPathComponent("welcome-authorized-\(sfx).png"), bg: true)
@@ -62,7 +62,7 @@ enum Preview {
         let enWelcome = Welcome(shortcut: "⇧⌘A", access: { true }) { _ in }
         for app in [NSAppearance.Name.aqua, .darkAqua] {
             let sfx = app == .aqua ? "light" : "dark"
-            try save(enSettings.content, app, directory.appendingPathComponent("settings-en-\(sfx).png"), bg: true)
+            try saveSettings(enSettings, app, directory.appendingPathComponent("settings-en-\(sfx).png"))
             try save(enWelcome.content, app, directory.appendingPathComponent("welcome-en-\(sfx).png"), bg: true)
         }
         UserDefaults.standard.set(prevLang, forKey: "app-language")
@@ -113,6 +113,11 @@ enum Preview {
         guard let img = GlintIcon.selected.image(size: 1024).cgImage(forProposedRect: &r, context: nil, hints: nil),
               let data = CaptureRenderer.png(img) else { throw CaptureError.output }
         try data.write(to: url)
+    }
+
+    private static func saveSettings(_ settings: SettingsController, _ app: NSAppearance.Name, _ url: URL) throws {
+        settings.window.appearance = NSAppearance(named: app)
+        try save(settings.content.superview ?? settings.content, app, url)
     }
 
     private static func save(_ view: NSView, _ app: NSAppearance.Name, _ url: URL, bg: Bool = false) throws {

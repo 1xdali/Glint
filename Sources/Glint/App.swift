@@ -95,23 +95,25 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         guard !busy else { return }
         guard CGPreflightScreenCaptureAccess() else { busy = true; showPermission(); busy = false; return }
         previous = NSWorkspace.shared.frontmostApplication
-        wasSettingsVisible = settings?.window.isVisible == true; settings?.window.orderOut(nil)
+        let settingsWindow = settings?.window
+        wasSettingsVisible = settingsWindow?.isVisible == true
+        let settingsID = wasSettingsVisible ? settingsWindow.flatMap { CGWindowID(exactly: $0.windowNumber) } : nil
         ocr?.window.close(); ocr = nil; busy = true
         let req = UUID(); captureRequest = req; let rev = displayRevision
         Task {
             defer { if captureRequest == req { captureRequest = nil }; busy = false }
             do {
                 let (transform, displays) = DesktopCapture.layout(); guard !displays.isEmpty else { throw CaptureError.noDisplay }
-                let pointer = transform.point(NSEvent.mouseLocation), content = try await DesktopCapture.fastContent()
+                let pointer = transform.point(NSEvent.mouseLocation), content = try await DesktopCapture.fastContent(including: settingsID)
                 if action == .display {
                     let disp = displays.first { $0.rect.contains(pointer) } ?? displays[0]
-                    let shot = try await DesktopCapture.snapshots(content: content, displays: [disp])
+                    let shot = try await DesktopCapture.snapshots(content: content, displays: [disp], including: settingsID)
                     guard captureRequest == req, displayRevision == rev, let img = shot.first?.image else { restoreSettings(); return }
                     restoreSettings(); try await publishAsync(img, save: false)
                 } else {
-                    let frames = try await DesktopCapture.snapshots(content: content, displays: displays)
+                    let frames = try await DesktopCapture.snapshots(content: content, displays: displays, including: settingsID)
                     guard captureRequest == req, displayRevision == rev else { restoreSettings(); return }
-                    let cap = CaptureSession(screens: frames, windows: DesktopCapture.windowTargets(in: content), pointer: pointer)
+                    let cap = CaptureSession(screens: frames, windows: DesktopCapture.windowTargets(including: settingsID), pointer: pointer)
                     showOverlay(cap, displays: displays, transform: transform, content: content)
                 }
             } catch {
@@ -211,7 +213,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             if !wasSettingsVisible, NSApp.isActive, let previous, previous != NSRunningApplication.current { previous.activate(options: []) }
         }
     }
-    private func restoreSettings() { if wasSettingsVisible { settings?.window.orderFront(nil) } }
+    private func restoreSettings() { if wasSettingsVisible, settings?.window.isVisible == true { settings?.window.orderFront(nil) } }
 
     private func commit(_ capture: CaptureSession, save: Bool, displays: [DisplayInfo], transform: DesktopTransform, content: SCShareableContent) {
         guard !busy, let rect = capture.outputRect, !rect.isEmpty else { return }

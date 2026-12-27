@@ -32,8 +32,8 @@ enum DesktopCapture {
         }
     }
 
-    static func fastContent() async throws -> SCShareableContent {
-        if let cachedContent {
+    static func fastContent(including windowID: CGWindowID? = nil) async throws -> SCShareableContent {
+        if let cachedContent, windowID.map({ id in cachedContent.windows.contains { $0.windowID == id } }) ?? true {
             if Date().timeIntervalSince(cacheDate) > 5 { prewarm() }
             return cachedContent
         }
@@ -50,11 +50,11 @@ enum DesktopCapture {
         })
     }
 
-    static func snapshots(content: SCShareableContent, displays: [DisplayInfo]) async throws -> [ScreenFrame] {
+    static func snapshots(content: SCShareableContent, displays: [DisplayInfo], including windowID: CGWindowID? = nil) async throws -> [ScreenFrame] {
         try await withThrowingTaskGroup(of: (Int, ScreenFrame).self) { group in
             for (i, info) in displays.enumerated() {
                 guard let display = content.displays.first(where: { $0.displayID == info.id }) else { throw CaptureError.noDisplay }
-                let filter = displayFilter(display, in: content), cfg = configuration(for: info.rect.size, scale: info.scale)
+                let filter = displayFilter(display, in: content, including: windowID), cfg = configuration(for: info.rect.size, scale: info.scale)
                 group.addTask { (i, ScreenFrame(rect: info.rect, image: try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg))) }
             }
             var out: [(Int, ScreenFrame)] = []
@@ -63,13 +63,13 @@ enum DesktopCapture {
         }
     }
 
-    static func windowTargets(in content: SCShareableContent? = nil) -> [WindowTarget] {
+    static func windowTargets(including windowID: CGWindowID? = nil) -> [WindowTarget] {
         let own = ProcessInfo.processInfo.processIdentifier
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { e in
             guard let id = (e[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   (e[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                  (e[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != own,
+                  id == windowID || (e[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != own,
                   ((e[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0) > 0.01,
                   let b = e[kCGWindowBounds as String] as? [String: Any],
                   let r = CGRect(dictionaryRepresentation: b as CFDictionary), r.width >= 30, r.height >= 30 else { return nil }
@@ -98,8 +98,11 @@ enum DesktopCapture {
         return (displayFilter(display, in: content), cfg)
     }
 
-    private static func displayFilter(_ display: SCDisplay, in content: SCShareableContent) -> SCContentFilter {
-        SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }, exceptingWindows: [])
+    private static func displayFilter(_ display: SCDisplay, in content: SCShareableContent, including windowID: CGWindowID? = nil) -> SCContentFilter {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let exceptions = content.windows.filter { $0.windowID == windowID && $0.owningApplication?.processID == own }
+        return SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == own },
+                               exceptingWindows: exceptions)
     }
 
     private static func configuration(for size: CGSize, scale: CGFloat) -> SCStreamConfiguration {
