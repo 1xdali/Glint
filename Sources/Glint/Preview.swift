@@ -29,6 +29,9 @@ enum Preview {
                 Mark(tool: .number, points: [CGPoint(x: 638, y: 466)], color: glintBlue, width: 3, label: "1")
             ]
             overlay.refresh(); try save(overlay, app, directory.appendingPathComponent("selection-\(sfx).png"))
+            session.selectedMarkIndex = 1
+            overlay.refresh(); try save(overlay, app, directory.appendingPathComponent("selected-mark-\(sfx).png"))
+            session.selectedMarkIndex = nil
             session.tool = .text
             overlay.refresh(); try save(overlay, app, directory.appendingPathComponent("text-tools-\(sfx).png"))
             session.tool = nil

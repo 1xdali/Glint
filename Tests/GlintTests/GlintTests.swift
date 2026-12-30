@@ -541,3 +541,38 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     session.redo()
     #expect(session.marks[0].points[1] == CGPoint(x: 140, y: 80))
 }
+
+@Test @MainActor func crosshairGuidesVisibilityAcrossModesAndSelection() {
+    let bounds = CGRect(x: 0, y: 0, width: 600, height: 400)
+    let frame = ScreenFrame(rect: bounds, image: bitmap(width: 600, height: 400))
+    let pointer = CGPoint(x: 120, y: 90)
+    let session = CaptureSession(screens: [frame], pointer: pointer)
+    let overlay = OverlayView(session: session, screenIndex: 0, safeRect: bounds)
+
+    // Shown immediately in region mode before selection
+    #expect(overlay.isShowingCrosshairGuides)
+    #expect(overlay.shouldShowCrosshairGuides(at: pointer))
+
+    // Hidden when hovering the floating tool shelf
+    let shelfCenter = CGPoint(x: overlay.shelf.frame.midX, y: overlay.shelf.frame.midY)
+    #expect(!overlay.shouldShowCrosshairGuides(at: shelfCenter))
+
+    // Hidden in window / display modes, shown in scroll / record / ocr modes
+    session.activate(.window); overlay.refresh()
+    #expect(!overlay.isShowingCrosshairGuides)
+    session.activate(.display); overlay.refresh()
+    #expect(!overlay.isShowingCrosshairGuides)
+    for mode in [CaptureMode.scroll, .record, .ocr, .region] {
+        session.activate(mode); overlay.refresh()
+        #expect(overlay.isShowingCrosshairGuides)
+    }
+
+    // Stays visible while dragging a selection, hides once selection is finalized
+    session.begin(at: pointer, clicks: 1)
+    session.drag(to: CGPoint(x: 260, y: 200))
+    overlay.refresh()
+    #expect(overlay.isShowingCrosshairGuides)
+    session.end(at: CGPoint(x: 260, y: 200))
+    overlay.refresh()
+    #expect(!overlay.isShowingCrosshairGuides)
+}

@@ -69,6 +69,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
     private let backdropLayer = CALayer()
     private let assetLayer = CALayer()
     private let canvasLayerView: OverlayCanvasView
+    private let guidesView: CrosshairGuidesView
     private var gripStart: CGPoint = .zero
     private var textEntry: (editor: InlineTextEditor, point: CGPoint, idx: Int?)?
     private var tracking: NSTrackingArea?
@@ -87,6 +88,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
         shelf = ToolShelf(session: session); markup = MarkupShelf(session: session); optionsBar = MarkupOptionsBar(session: session)
         canvasLayerView = OverlayCanvasView(session: session, screenIndex: screenIndex, safeRect: safeRect)
         let size = session.screens[screenIndex].rect.size
+        guidesView = CrosshairGuidesView(frame: CGRect(origin: .zero, size: size))
         super.init(frame: CGRect(origin: .zero, size: size))
         wantsLayer = true
 
@@ -103,7 +105,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
         canvasLayerView.frame = bounds
         canvasLayerView.shelfFrameProvider = { [weak self] in guard let self else { return .zero }; return self.session.editing ? self.markup.frame : self.shelf.frame }
         canvasLayerView.editingTextIndexProvider = { [weak self] in self?.textEntry?.idx }
-        addSubview(canvasLayerView); addSubview(shelf); addSubview(markup); addSubview(optionsBar); recordBar.isHidden = true; addSubview(recordBar)
+        addSubview(canvasLayerView); addSubview(guidesView); addSubview(shelf); addSubview(markup); addSubview(optionsBar); recordBar.isHidden = true; addSubview(recordBar)
         tooltipView.isHidden = true; addSubview(tooltipView)
 
         optionsBar.onStyleChange = { [weak self] in self?.syncLiveTextStyle() }
@@ -168,7 +170,28 @@ final class OverlayView: NSView, NSTextViewDelegate {
             shelf.refresh()
         }
         if session.validSelection == nil { recordBar.isHidden = true }
+        updateGuides(at: CGPoint(x: session.hoverPoint.x - screen.rect.minX, y: session.hoverPoint.y - screen.rect.minY))
         canvasLayerView.needsDisplay = true
+    }
+
+    var isShowingCrosshairGuides: Bool { !guidesView.isHidden }
+
+    func shouldShowCrosshairGuides(at loc: CGPoint) -> Bool {
+        guard screenIndex == session.toolbarScreen, bounds.contains(loc) else { return false }
+        if (!markup.isHidden && markup.frame.contains(loc)) || (!optionsBar.isHidden && optionsBar.frame.contains(loc)) ||
+           (!recordBar.isHidden && recordBar.frame.contains(loc)) || (!shelf.isHidden && shelf.frame.contains(loc)) {
+            return false
+        }
+        if case .select = session.gesture { return true }
+        return session.gesture == nil && session.validSelection == nil && session.mode != .window && session.mode != .display
+    }
+
+    private func updateGuides(at loc: CGPoint?) {
+        guard let loc, shouldShowCrosshairGuides(at: loc) else {
+            guidesView.update(point: nil)
+            return
+        }
+        guidesView.update(point: loc)
     }
 
     func showRecordBar(anchoredTo anchor: NSView, onStart: @escaping (MovieOptions) -> Void) {
@@ -228,9 +251,11 @@ final class OverlayView: NSView, NSTextViewDelegate {
         let loc = convert(e.locationInWindow, from: nil)
         updateTooltip(at: loc)
         if shelf.isHidden || !shelf.frame.contains(loc) { session.hover(at: pt(e)) }
+        updateGuides(at: loc)
     }
     override func mouseExited(with e: NSEvent) {
         hideTooltip()
+        updateGuides(at: nil)
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with e: NSEvent) {
@@ -312,6 +337,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
     override func mouseDragged(with e: NSEvent) {
         session.drag(to: pt(e), shift: e.modifierFlags.contains(.shift))
         if case .resize = session.gesture { updateCursor(e) }
+        updateGuides(at: convert(e.locationInWindow, from: nil))
     }
     override func mouseUp(with e: NSEvent) { session.end(at: pt(e), shift: e.modifierFlags.contains(.shift)); updateCursor(e) }
     override func rightMouseDown(with e: NSEvent) {
@@ -426,6 +452,75 @@ private extension BoxHandle {
             return true
         }
         return NSCursor(image: image, hotSpot: center)
+    }
+}
+
+private final class CrosshairGuidesView: NSView {
+    private let darkLayer = CAShapeLayer()
+    private let lightLayer = CAShapeLayer()
+    private var lastPoint: CGPoint?
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        isHidden = true
+        for (sublayer, color, phase) in [
+            (darkLayer, NSColor.black.withAlphaComponent(0.55).cgColor, CGFloat(0)),
+            (lightLayer, NSColor.white.withAlphaComponent(0.68).cgColor, CGFloat(3))
+        ] {
+            sublayer.frame = bounds
+            sublayer.fillColor = nil
+            sublayer.strokeColor = color
+            sublayer.lineWidth = 1
+            sublayer.lineDashPattern = [2, 4]
+            sublayer.lineDashPhase = phase
+            layer?.addSublayer(sublayer)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(point: CGPoint?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let point else {
+            isHidden = true
+            lastPoint = nil
+            return
+        }
+        let snapped = CGPoint(x: floor(point.x) + 0.5, y: floor(point.y) + 0.5)
+        isHidden = false
+        guard snapped != lastPoint else { return }
+        lastPoint = snapped
+
+        let x = snapped.x, y = snapped.y
+        let gap: CGFloat = 9
+        let period: CGFloat = 6
+        let path = CGMutablePath()
+        if x - gap > 0 {
+            path.move(to: CGPoint(x: 0, y: y))
+            path.addLine(to: CGPoint(x: x - gap, y: y))
+        }
+        let rightStart = ceil((x + gap) / period) * period
+        if rightStart < bounds.width {
+            path.move(to: CGPoint(x: rightStart, y: y))
+            path.addLine(to: CGPoint(x: bounds.width, y: y))
+        }
+        if y - gap > 0 {
+            path.move(to: CGPoint(x: x, y: 0))
+            path.addLine(to: CGPoint(x: x, y: y - gap))
+        }
+        let bottomStart = ceil((y + gap) / period) * period
+        if bottomStart < bounds.height {
+            path.move(to: CGPoint(x: x, y: bottomStart))
+            path.addLine(to: CGPoint(x: x, y: bounds.height))
+        }
+        darkLayer.path = path
+        lightLayer.path = path
     }
 }
 

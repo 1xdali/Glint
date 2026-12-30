@@ -11,7 +11,7 @@
 
 <p><code>macOS 14+</code> · <code>Apple Silicon 与 Intel</code> · <code>Homebrew Cask</code></p>
 
-<p><a href="https://github.com/1xdali/Glint/releases/download/v0.2.0/Glint-0.2.0.dmg"><strong>↓ 下载 Mac 版（.dmg）</strong></a> · <a href="https://github.com/1xdali/Glint/releases">所有版本</a></p>
+<p><a href="https://github.com/1xdali/Glint/releases/download/v0.2.1/Glint-0.2.1.dmg"><strong>↓ 下载 Mac 版（.dmg）</strong></a> · <a href="https://github.com/1xdali/Glint/releases">所有版本</a></p>
 
 <img src="assets/capture.png" width="820" alt="Glint 在截图选区下方显示浮动标注工具栏，选区内有箭头、矩形和序号" />
 
@@ -19,7 +19,7 @@
 
 ## 安装
 
-打开 [DMG 安装包](https://github.com/1xdali/Glint/releases/download/v0.2.0/Glint-0.2.0.dmg)，把 **Glint** 拖入「应用程序」后打开。当前版本采用临时签名。如果首次启动被 macOS 拦截，可参考 [Apple 的首次打开说明](https://support.apple.com/zh-cn/102445)。
+打开 [DMG 安装包](https://github.com/1xdali/Glint/releases/download/v0.2.1/Glint-0.2.1.dmg)，把 **Glint** 拖入「应用程序」后打开。当前版本采用临时签名。如果首次启动被 macOS 拦截，可参考 [Apple 的首次打开说明](https://support.apple.com/zh-cn/102445)。
 
 ### Homebrew
 

@@ -302,7 +302,9 @@ private final class SubBarTrashButton: HoverButton {
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         if hover { glintRed.withAlphaComponent(0.14).setFill(); rounded(bounds, 7).fill() }
-        _ = DuotoneIcons.draw("trash", in: CGRect(x: (bounds.width - 16) / 2, y: (bounds.height - 16) / 2, width: 16, height: 16),
+        let side: CGFloat = 20
+        let iconFrame = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+        _ = DuotoneIcons.draw("trash", in: iconFrame,
                               primary: hover ? glintRed : .secondaryLabelColor, secondaryAlpha: hover ? 0.28 : 0.20)
     }
 }
