@@ -70,6 +70,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
     private let assetLayer = CALayer()
     private let canvasLayerView: OverlayCanvasView
     private let guidesView: CrosshairGuidesView
+    private var lastCursor: NSCursor?
     private var gripStart: CGPoint = .zero
     private var textEntry: (editor: InlineTextEditor, point: CGPoint, idx: Int?)?
     private var tracking: NSTrackingArea?
@@ -88,7 +89,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
         shelf = ToolShelf(session: session); markup = MarkupShelf(session: session); optionsBar = MarkupOptionsBar(session: session)
         canvasLayerView = OverlayCanvasView(session: session, screenIndex: screenIndex, safeRect: safeRect)
         let size = session.screens[screenIndex].rect.size
-        guidesView = CrosshairGuidesView(frame: CGRect(origin: .zero, size: size))
+        guidesView = CrosshairGuidesView(frame: CGRect(origin: .zero, size: size), scale: session.screens[screenIndex].scale)
         super.init(frame: CGRect(origin: .zero, size: size))
         wantsLayer = true
 
@@ -222,9 +223,13 @@ final class OverlayView: NSView, NSTextViewDelegate {
         addTrackingArea(area); tracking = area
     }
 
-    override func mouseEntered(with event: NSEvent) { updateCursor(event) }
+    override func mouseEntered(with event: NSEvent) { lastCursor = nil; updateCursor(event) }
     private func updateCursor(_ event: NSEvent) {
-        cursor(at: convert(event.locationInWindow, from: nil)).set()
+        let next = cursor(at: convert(event.locationInWindow, from: nil))
+        if lastCursor !== next {
+            lastCursor = next
+            next.set()
+        }
     }
 
     func cursor(at loc: CGPoint) -> NSCursor {
@@ -456,71 +461,90 @@ private extension BoxHandle {
 }
 
 private final class CrosshairGuidesView: NSView {
-    private let darkLayer = CAShapeLayer()
-    private let lightLayer = CAShapeLayer()
-    private var lastPoint: CGPoint?
+    private let hLine = CALayer()
+    private let vLine = CALayer()
+    private let pixelScale: CGFloat
+    private var lastSnapped: CGPoint?
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override init(frame: NSRect) {
+    init(frame: NSRect, scale: CGFloat) {
+        pixelScale = max(1, scale.rounded())
         super.init(frame: frame)
         wantsLayer = true
         isHidden = true
-        for (sublayer, color, phase) in [
-            (darkLayer, NSColor.black.withAlphaComponent(0.55).cgColor, CGFloat(0)),
-            (lightLayer, NSColor.white.withAlphaComponent(0.68).cgColor, CGFloat(3))
-        ] {
-            sublayer.frame = bounds
-            sublayer.fillColor = nil
-            sublayer.strokeColor = color
-            sublayer.lineWidth = 1
-            sublayer.lineDashPattern = [2, 4]
-            sublayer.lineDashPhase = phase
-            layer?.addSublayer(sublayer)
-        }
+
+        let thickness = 1 / pixelScale
+        hLine.contentsScale = pixelScale
+        hLine.anchorPoint = CGPoint(x: 0, y: 0.5)
+        hLine.bounds = CGRect(x: 0, y: 0, width: frame.width, height: thickness)
+        hLine.position = CGPoint(x: 0, y: -10)
+        hLine.contents = Self.makeDashedLine(length: Int(ceil(frame.width * pixelScale)), horizontal: true, scale: pixelScale)
+        layer?.addSublayer(hLine)
+
+        vLine.contentsScale = pixelScale
+        vLine.anchorPoint = CGPoint(x: 0.5, y: 0)
+        vLine.bounds = CGRect(x: 0, y: 0, width: thickness, height: frame.height)
+        vLine.position = CGPoint(x: -10, y: 0)
+        vLine.contents = Self.makeDashedLine(length: Int(ceil(frame.height * pixelScale)), horizontal: false, scale: pixelScale)
+        layer?.addSublayer(vLine)
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private static func makeDashedLine(length: Int, horizontal: Bool, scale: CGFloat) -> CGImage? {
+        guard length > 0 else { return nil }
+        let w = horizontal ? length : 1
+        let h = horizontal ? 1 : length
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let ptr = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+
+        memset(ptr, 0, h * ctx.bytesPerRow)
+        let dashPx = max(2, Int((2.0 * scale).rounded()))
+        let gapPx = max(3, Int((3.5 * scale).rounded()))
+        let period = dashPx + gapPx
+        // Crisp single-tone translucent white hairline (premultiplied RGBA)
+        let alpha: UInt8 = 158
+        let rgb: UInt8 = alpha
+        for i in 0..<length {
+            let on = (i % period) < dashPx
+            let offset = horizontal ? (i * 4) : (i * ctx.bytesPerRow)
+            if on {
+                ptr[offset] = rgb
+                ptr[offset + 1] = rgb
+                ptr[offset + 2] = rgb
+                ptr[offset + 3] = alpha
+            }
+        }
+        return ctx.makeImage()
+    }
+
     func update(point: CGPoint?) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
         guard let point else {
-            isHidden = true
-            lastPoint = nil
+            if !isHidden {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                isHidden = true
+                CATransaction.commit()
+                lastSnapped = nil
+            }
             return
         }
-        let snapped = CGPoint(x: floor(point.x) + 0.5, y: floor(point.y) + 0.5)
+        let snapped = CGPoint(
+            x: (floor(point.x * pixelScale) + 0.5) / pixelScale,
+            y: (floor(point.y * pixelScale) + 0.5) / pixelScale
+        )
+        if !isHidden && snapped == lastSnapped { return }
+        lastSnapped = snapped
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         isHidden = false
-        guard snapped != lastPoint else { return }
-        lastPoint = snapped
-
-        let x = snapped.x, y = snapped.y
-        let gap: CGFloat = 9
-        let period: CGFloat = 6
-        let path = CGMutablePath()
-        if x - gap > 0 {
-            path.move(to: CGPoint(x: 0, y: y))
-            path.addLine(to: CGPoint(x: x - gap, y: y))
-        }
-        let rightStart = ceil((x + gap) / period) * period
-        if rightStart < bounds.width {
-            path.move(to: CGPoint(x: rightStart, y: y))
-            path.addLine(to: CGPoint(x: bounds.width, y: y))
-        }
-        if y - gap > 0 {
-            path.move(to: CGPoint(x: x, y: 0))
-            path.addLine(to: CGPoint(x: x, y: y - gap))
-        }
-        let bottomStart = ceil((y + gap) / period) * period
-        if bottomStart < bounds.height {
-            path.move(to: CGPoint(x: x, y: bottomStart))
-            path.addLine(to: CGPoint(x: x, y: bounds.height))
-        }
-        darkLayer.path = path
-        lightLayer.path = path
+        hLine.position = CGPoint(x: 0, y: snapped.y)
+        vLine.position = CGPoint(x: snapped.x, y: 0)
+        CATransaction.commit()
     }
 }
 
