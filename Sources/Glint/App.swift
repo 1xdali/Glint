@@ -175,15 +175,24 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             if capture.gesture != nil, e.type == .leftMouseDragged { capture.drag(to: p, shift: e.modifierFlags.contains(.shift)) }
             else { capture.transferPointer(p) }
         }
-        localPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak capture] e in
-            capture?.transferPointer(transform.point(NSEvent.mouseLocation)); return e
+        localPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self, weak capture] e in
+            guard let self, let capture else { return e }
+            let p = transform.point(NSEvent.mouseLocation)
+            if self.captureWindows.indices.contains(capture.toolbarScreen),
+               let ov = self.captureWindows[capture.toolbarScreen].contentView as? OverlayView,
+               ov.isOverToolbar(desktopPoint: p) { return e }
+            capture.transferPointer(p); return e
         }
         lastTrackedPoint = transform.point(NSEvent.mouseLocation)
         pointerTimer = Timer.scheduledTimer(withTimeInterval: 0.032, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let active = self.session, active.gesture == nil else { return }
                 let p = transform.point(NSEvent.mouseLocation); guard p != self.lastTrackedPoint else { return }
-                self.lastTrackedPoint = p; active.transferPointer(p)
+                self.lastTrackedPoint = p
+                if self.captureWindows.indices.contains(active.toolbarScreen),
+                   let ov = self.captureWindows[active.toolbarScreen].contentView as? OverlayView,
+                   ov.isOverToolbar(desktopPoint: p) { return }
+                active.transferPointer(p)
             }
         }
         NSCursor.crosshair.set()

@@ -68,14 +68,20 @@ final class OverlayView: NSView, NSTextViewDelegate {
     let tooltipView = HUDTooltipView()
     private let backdropLayer = CALayer()
     private let assetLayer = CALayer()
-    private let canvasLayerView: OverlayCanvasView
+    private let scrimView: OverlayScrimView
+    private let marksCanvasView: MarksCanvasView
+    private let selectionChromeView: SelectionChromeView
     private let guidesView: CrosshairGuidesView
+    private let dimPill = OverlayPillView(mono: true, fontSize: 11, alpha: 0.88, cornerRadius: 7)
+    private let hintPill = OverlayPillView(mono: false, fontSize: 11.5, alpha: 0.78, cornerRadius: 12)
     private var lastCursor: NSCursor?
     private var gripStart: CGPoint = .zero
     private var textEntry: (editor: InlineTextEditor, point: CGPoint, idx: Int?)?
     private var tracking: NSTrackingArea?
     private weak var hoveredTipTarget: NSView?
+    private weak var hoveredToolbarButton: HoverButton?
     private var tipTimer: Timer?
+    private var tipHideTimer: Timer?
     private var screen: ScreenFrame { session.screens[screenIndex] }
 
     var isEnteringText: Bool { textEntry != nil }
@@ -87,10 +93,13 @@ final class OverlayView: NSView, NSTextViewDelegate {
     init(session: CaptureSession, screenIndex: Int, safeRect: CGRect) {
         self.session = session; self.screenIndex = screenIndex; self.safeRect = safeRect
         shelf = ToolShelf(session: session); markup = MarkupShelf(session: session); optionsBar = MarkupOptionsBar(session: session)
-        canvasLayerView = OverlayCanvasView(session: session, screenIndex: screenIndex, safeRect: safeRect)
         let size = session.screens[screenIndex].rect.size
-        guidesView = CrosshairGuidesView(frame: CGRect(origin: .zero, size: size), scale: session.screens[screenIndex].scale)
-        super.init(frame: CGRect(origin: .zero, size: size))
+        let fullRect = CGRect(origin: .zero, size: size)
+        scrimView = OverlayScrimView(frame: fullRect)
+        marksCanvasView = MarksCanvasView(session: session, screenIndex: screenIndex)
+        selectionChromeView = SelectionChromeView(frame: fullRect)
+        guidesView = CrosshairGuidesView(frame: fullRect, scale: session.screens[screenIndex].scale)
+        super.init(frame: fullRect)
         wantsLayer = true
 
         // Direct GPU-backed CGImage layer (zero NSImage wrapper overhead)
@@ -103,10 +112,17 @@ final class OverlayView: NSView, NSTextViewDelegate {
         assetLayer.contentsGravity = .resize
         layer?.addSublayer(assetLayer)
 
-        canvasLayerView.frame = bounds
-        canvasLayerView.shelfFrameProvider = { [weak self] in guard let self else { return .zero }; return self.session.editing ? self.markup.frame : self.shelf.frame }
-        canvasLayerView.editingTextIndexProvider = { [weak self] in self?.textEntry?.idx }
-        addSubview(canvasLayerView); addSubview(guidesView); addSubview(shelf); addSubview(markup); addSubview(optionsBar); recordBar.isHidden = true; addSubview(recordBar)
+        marksCanvasView.isHidden = true
+        marksCanvasView.editingTextIndexProvider = { [weak self] in self?.textEntry?.idx }
+        dimPill.isHidden = true
+        hintPill.isHidden = true
+        addSubview(scrimView)
+        addSubview(marksCanvasView)
+        addSubview(selectionChromeView)
+        addSubview(guidesView)
+        addSubview(dimPill)
+        addSubview(hintPill)
+        addSubview(shelf); addSubview(markup); addSubview(optionsBar); recordBar.isHidden = true; addSubview(recordBar)
         tooltipView.isHidden = true; addSubview(tooltipView)
 
         optionsBar.onStyleChange = { [weak self] in self?.syncLiveTextStyle() }
@@ -171,8 +187,57 @@ final class OverlayView: NSView, NSTextViewDelegate {
             shelf.refresh()
         }
         if session.validSelection == nil { recordBar.isHidden = true }
+        updateOverlayChrome()
         updateGuides(at: CGPoint(x: session.hoverPoint.x - screen.rect.minX, y: session.hoverPoint.y - screen.rect.minY))
-        canvasLayerView.needsDisplay = true
+    }
+
+    private func updateOverlayChrome() {
+        let output = session.outputRect ?? (session.mode == .window ? nil : session.selection)
+        let local = output?.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+        let clipped = local.map { $0.intersection(bounds) }.flatMap { $0.isNull || $0.isEmpty ? nil : $0 }
+
+        scrimView.update(cutout: clipped)
+
+        let showKnobs = (session.editing || (session.mode != .window && session.mode != .display))
+            && session.validSelection != nil && session.gesture == nil
+        selectionChromeView.update(selection: (local != nil && local!.intersects(bounds)) ? local : nil, showKnobs: showKnobs)
+
+        let hasMarks = session.editing && output != nil && (!session.marks.isEmpty || session.draft != nil)
+        if hasMarks, let clipped {
+            let padded = clipped.insetBy(dx: -6, dy: -6).intersection(bounds)
+            if marksCanvasView.frame != padded { marksCanvasView.frame = padded }
+            marksCanvasView.isHidden = false
+            marksCanvasView.needsDisplay = true
+        } else {
+            marksCanvasView.isHidden = true
+        }
+
+        if screenIndex == session.toolbarScreen {
+            if let local, let output, session.editing || (session.mode != .display && session.mode != .window) {
+                let sc = session.sources.filter { $0.rect.intersects(output) }.map(\.scale).max() ?? 1
+                let px = CGRect(x: output.minX * sc, y: output.minY * sc, width: output.width * sc, height: output.height * sc).integral
+                let vis = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
+                let origin = CGPoint(x: max(vis.minX + 12, min(local.minX, vis.maxX - 110)),
+                                     y: local.minY - 32 >= vis.minY + 10 ? local.minY - 32 : max(vis.minY + 10, local.minY + 10))
+                dimPill.update(text: "\(Int(px.width)) × \(Int(px.height))", origin: origin)
+            } else {
+                dimPill.isHidden = true
+            }
+
+            if session.gesture == nil && (output == nil || session.hintOverride != nil || (session.mode == .record && session.validSelection == nil)) {
+                let bar = session.editing ? markup.frame : shelf.frame
+                let txt = session.hintOverride ?? (session.mode.hint + t("  ·  Esc 取消", "  ·  Esc to cancel"))
+                let sz = hintPill.measure(text: txt)
+                let origin = CGPoint(x: max(8, min(bar.midX - sz.width / 2, bounds.width - sz.width - 8)),
+                                     y: bar.minY > 36 ? bar.minY - 32 : bar.maxY + 8)
+                hintPill.update(text: txt, origin: origin)
+            } else {
+                hintPill.isHidden = true
+            }
+        } else {
+            dimPill.isHidden = true
+            hintPill.isHidden = true
+        }
     }
 
     var isShowingCrosshairGuides: Bool { !guidesView.isHidden }
@@ -232,10 +297,19 @@ final class OverlayView: NSView, NSTextViewDelegate {
         }
     }
 
+    func isOverToolbar(desktopPoint p: CGPoint) -> Bool {
+        let loc = CGPoint(x: p.x - screen.rect.minX, y: p.y - screen.rect.minY)
+        return isOverToolbar(localPoint: loc)
+    }
+
+    private func isOverToolbar(localPoint loc: CGPoint) -> Bool {
+        (!markup.isHidden && markup.frame.contains(loc)) || (!optionsBar.isHidden && optionsBar.frame.contains(loc)) ||
+        (!recordBar.isHidden && recordBar.frame.contains(loc)) || (!shelf.isHidden && shelf.frame.contains(loc))
+    }
+
     func cursor(at loc: CGPoint) -> NSCursor {
         if case let .resize(_, _, handle) = session.gesture { return handle.resizeCursor }
-        if (!markup.isHidden && markup.frame.contains(loc)) || (!optionsBar.isHidden && optionsBar.frame.contains(loc)) ||
-           (!recordBar.isHidden && recordBar.frame.contains(loc)) || (!shelf.isHidden && shelf.frame.contains(loc)) { return .arrow }
+        if isOverToolbar(localPoint: loc) { return .arrow }
         if !session.editing && (session.mode == .window || session.mode == .display) { return .pointingHand }
         if let sel = session.validSelection {
             let p = desktopPoint(loc)
@@ -253,12 +327,18 @@ final class OverlayView: NSView, NSTextViewDelegate {
 
     override func mouseMoved(with e: NSEvent) {
         updateCursor(e)
-        let loc = convert(e.locationInWindow, from: nil)
+        handlePointerMove(at: convert(e.locationInWindow, from: nil))
+    }
+
+    func handlePointerMove(at loc: CGPoint) {
+        syncToolbarHover(at: loc)
         updateTooltip(at: loc)
-        if shelf.isHidden || !shelf.frame.contains(loc) { session.hover(at: pt(e)) }
+        if !isOverToolbar(localPoint: loc) { session.hover(at: desktopPoint(loc)) }
         updateGuides(at: loc)
     }
     override func mouseExited(with e: NSEvent) {
+        hoveredToolbarButton?.setHover(false)
+        hoveredToolbarButton = nil
         hideTooltip()
         updateGuides(at: nil)
     }
@@ -273,6 +353,32 @@ final class OverlayView: NSView, NSTextViewDelegate {
         if case .resize = session.gesture { updateCursor(e) }
     }
 
+    private func syncToolbarHover(at loc: CGPoint) {
+        let hit = toolbarHitButton(at: loc)
+        if hit !== hoveredToolbarButton {
+            hoveredToolbarButton?.setHover(false)
+            hit?.setHover(true)
+            hoveredToolbarButton = hit
+        }
+    }
+
+    private func toolbarHitButton(at loc: CGPoint) -> HoverButton? {
+        for bar in [recordBar as NSView, optionsBar as NSView, markup as NSView, shelf as NSView] where !bar.isHidden && bar.frame.contains(loc) {
+            let p = convert(loc, to: bar)
+            if let hit = deepestHoverButton(in: bar, at: p) { return hit }
+        }
+        return nil
+    }
+
+    private func deepestHoverButton(in view: NSView, at p: CGPoint) -> HoverButton? {
+        for sub in view.subviews.reversed() where !sub.isHidden && sub.frame.contains(p) {
+            let local = sub.convert(p, from: view)
+            if let deeper = deepestHoverButton(in: sub, at: local) { return deeper }
+            if let btn = sub as? HoverButton { return btn }
+        }
+        return nil
+    }
+
     private func updateTooltip(at loc: CGPoint) {
         let target = tooltipTarget(at: loc)
         if target === hoveredTipTarget {
@@ -283,20 +389,35 @@ final class OverlayView: NSView, NSTextViewDelegate {
         }
         hoveredTipTarget = target
         tipTimer?.invalidate(); tipTimer = nil
-        guard let target, let tip = target.toolTip, !tip.isEmpty else {
-            tooltipView.isHidden = true
-            return
-        }
-        if !tooltipView.isHidden {
-            showTooltip(for: target, text: tip)
-        } else {
-            tipTimer = Timer.scheduledTimer(withTimeInterval: 0.24, repeats: false) { [weak self, weak target] _ in
-                Task { @MainActor in
-                    guard let self, let target, self.hoveredTipTarget === target,
-                          let currentTip = target.toolTip, !currentTip.isEmpty else { return }
-                    self.showTooltip(for: target, text: currentTip)
+        if let target, let tip = target.toolTip, !tip.isEmpty {
+            tipHideTimer?.invalidate(); tipHideTimer = nil
+            if !tooltipView.isHidden {
+                showTooltip(for: target, text: tip)
+            } else {
+                tipTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: false) { [weak self, weak target] _ in
+                    Task { @MainActor in
+                        guard let self, let target, self.hoveredTipTarget === target,
+                              let currentTip = target.toolTip, !currentTip.isEmpty else { return }
+                        self.showTooltip(for: target, text: currentTip)
+                    }
                 }
             }
+            return
+        }
+        // Grace period when crossing 2-3pt gaps between adjacent buttons inside a toolbar
+        if !tooltipView.isHidden && isOverToolbar(localPoint: loc) {
+            if tipHideTimer == nil {
+                tipHideTimer = Timer.scheduledTimer(withTimeInterval: 0.14, repeats: false) { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.hoveredTipTarget == nil else { return }
+                        self.tipHideTimer = nil
+                        self.tooltipView.isHidden = true
+                    }
+                }
+            }
+        } else {
+            tipHideTimer?.invalidate(); tipHideTimer = nil
+            tooltipView.isHidden = true
         }
     }
 
@@ -329,13 +450,17 @@ final class OverlayView: NSView, NSTextViewDelegate {
         let belowY = barFrame.maxY + 6
         let aboveY = barFrame.minY - size.height - 6
         let y = (!blockedBelow && belowY + size.height <= vis.maxY - 6) ? belowY : aboveY
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         tooltipView.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
         tooltipView.isHidden = false
+        CATransaction.commit()
         tooltipView.needsDisplay = true
     }
 
     func hideTooltip() {
         tipTimer?.invalidate(); tipTimer = nil
+        tipHideTimer?.invalidate(); tipHideTimer = nil
         hoveredTipTarget = nil
         tooltipView.isHidden = true
     }
@@ -391,7 +516,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
         guard let e = textEntry else { return }
         textEntry = nil; let val = e.editor.string; e.editor.removeFromSuperview()
         if commit { session.addText(val, at: e.point, replacing: e.idx) }
-        window?.makeFirstResponder(self); canvasLayerView.needsDisplay = true
+        window?.makeFirstResponder(self); updateOverlayChrome()
     }
 
     private func pt(_ e: NSEvent) -> CGPoint {
@@ -548,9 +673,128 @@ private final class CrosshairGuidesView: NSView {
     }
 }
 
-private final class OverlayCanvasView: NSView {
-    let session: CaptureSession; let screenIndex: Int; let safeRect: CGRect
-    var shelfFrameProvider: () -> CGRect = { .zero }
+/// Pure-GPU 4-rectangle dimmed scrim with zero CPU rasterization on 4K/144Hz displays.
+private final class OverlayScrimView: NSView {
+    private let top = CALayer(), bottom = CALayer(), left = CALayer(), right = CALayer()
+    private var lastCutout: CGRect?
+    private var initialized = false
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let color = CGColor(srgbRed: 0.025, green: 0.04, blue: 0.08, alpha: 0.50)
+        for l in [top, bottom, left, right] {
+            l.backgroundColor = color
+            layer?.addSublayer(l)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(cutout: CGRect?) {
+        if initialized && cutout == lastCutout { return }
+        initialized = true
+        lastCutout = cutout
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let c = cutout, !c.isNull, !c.isEmpty else {
+            top.isHidden = false; top.frame = bounds
+            bottom.isHidden = true; left.isHidden = true; right.isHidden = true
+            return
+        }
+        let w = bounds.width, h = bounds.height
+        let topH = max(0, c.minY)
+        let botH = max(0, h - c.maxY)
+        let leftW = max(0, c.minX)
+        let rightW = max(0, w - c.maxX)
+
+        top.isHidden = topH <= 0
+        if !top.isHidden { top.frame = CGRect(x: 0, y: 0, width: w, height: topH) }
+        bottom.isHidden = botH <= 0
+        if !bottom.isHidden { bottom.frame = CGRect(x: 0, y: c.maxY, width: w, height: botH) }
+        left.isHidden = leftW <= 0
+        if !left.isHidden { left.frame = CGRect(x: 0, y: c.minY, width: leftW, height: c.height) }
+        right.isHidden = rightW <= 0
+        if !right.isHidden { right.frame = CGRect(x: c.maxX, y: c.minY, width: rightW, height: c.height) }
+    }
+}
+
+/// Pure-GPU selection border and 8 resize knobs.
+private final class SelectionChromeView: NSView {
+    private let outerBorder = CALayer()
+    private let innerBorder = CALayer()
+    private let knobLayers: [CALayer]
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame: NSRect) {
+        let knobRadius: CGFloat = 4.75
+        let knobSize = knobRadius * 2
+        let knobShadow = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: knobSize, height: knobSize), transform: nil)
+        knobLayers = BoxHandle.allCases.map { _ in
+            let l = CALayer()
+            l.bounds = CGRect(x: 0, y: 0, width: knobSize, height: knobSize)
+            l.cornerRadius = knobRadius
+            l.backgroundColor = NSColor.white.cgColor
+            l.borderWidth = 1.5
+            l.shadowColor = NSColor.black.cgColor
+            l.shadowOpacity = 0.32
+            l.shadowRadius = 2.5
+            l.shadowOffset = CGSize(width: 0, height: 1)
+            l.shadowPath = knobShadow
+            l.isHidden = true
+            return l
+        }
+        super.init(frame: frame)
+        wantsLayer = true
+        outerBorder.borderColor = NSColor.black.withAlphaComponent(0.32).cgColor
+        outerBorder.borderWidth = 2.6
+        outerBorder.isHidden = true
+        innerBorder.borderWidth = 1.5
+        innerBorder.isHidden = true
+        layer?.addSublayer(outerBorder)
+        layer?.addSublayer(innerBorder)
+        for l in knobLayers { layer?.addSublayer(l) }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(selection local: CGRect?, showKnobs: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let local else {
+            outerBorder.isHidden = true
+            innerBorder.isHidden = true
+            for l in knobLayers { l.isHidden = true }
+            return
+        }
+        let accent = frameBlue.cgColor
+        let box = local.insetBy(dx: -0.6, dy: -0.6)
+        outerBorder.isHidden = false
+        outerBorder.frame = box
+        innerBorder.isHidden = false
+        innerBorder.frame = local
+        innerBorder.borderColor = accent
+        for (h, l) in zip(BoxHandle.allCases, knobLayers) {
+            l.isHidden = !showKnobs
+            if showKnobs {
+                l.borderColor = accent
+                l.position = h.point(in: local)
+            }
+        }
+    }
+}
+
+/// Scoped markup canvas sized only to the active selection (hidden when there are no marks).
+private final class MarksCanvasView: NSView {
+    let session: CaptureSession
+    let screenIndex: Int
     var editingTextIndexProvider: () -> Int? = { nil }
     private var screen: ScreenFrame { session.screens[screenIndex] }
 
@@ -558,82 +802,93 @@ private final class OverlayCanvasView: NSView {
     override var isOpaque: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    init(session: CaptureSession, screenIndex: Int, safeRect: CGRect) {
-        self.session = session; self.screenIndex = screenIndex; self.safeRect = safeRect
-        super.init(frame: CGRect(origin: .zero, size: session.screens[screenIndex].rect.size))
-        wantsLayer = true; layer?.drawsAsynchronously = true
+    init(session: CaptureSession, screenIndex: Int) {
+        self.session = session; self.screenIndex = screenIndex
+        super.init(frame: .zero)
+        wantsLayer = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let output = session.outputRect ?? (session.mode == .window ? nil : session.selection)
-        let local = output?.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
-        ctx.saveGState(); ctx.addRect(bounds)
-        if let local { let c = local.intersection(bounds); if !c.isNull { ctx.addRect(c) } }
-        ctx.setFillColor(CGColor(srgbRed: 0.025, green: 0.04, blue: 0.08, alpha: 0.50))
-        ctx.drawPath(using: .eoFill); ctx.restoreGState()
+        guard let ctx = NSGraphicsContext.current?.cgContext,
+              session.editing, let output = session.outputRect else { return }
+        let hidden = editingTextIndexProvider()
+        let visible = session.marks.enumerated().compactMap { $0.offset == hidden ? nil : $0.element }
+        ctx.saveGState()
+        ctx.translateBy(x: -frame.minX - screen.rect.minX, y: -frame.minY - screen.rect.minY)
+        ctx.saveGState()
+        ctx.clip(to: output)
+        drawMarks(visible + (session.draft.map { [$0] } ?? []), in: ctx, sources: session.sources)
+        ctx.restoreGState()
+        if let i = session.selectedMarkIndex, i != hidden, session.marks.indices.contains(i) {
+            let m = session.marks[i]
+            ctx.saveGState(); ctx.setStrokeColor(frameBlue.withAlphaComponent(0.9).cgColor)
+            ctx.setLineWidth(1.1); ctx.setLineDash(phase: 0, lengths: [4, 3]); ctx.stroke(m.boundingBox); ctx.restoreGState()
+            for (_, pos) in m.handles {
+                let r: CGFloat = 4.5
+                let c = NSBezierPath(ovalIn: CGRect(x: pos.x - r, y: pos.y - r, width: r * 2, height: r * 2))
+                ctx.saveGState(); ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: NSColor.black.withAlphaComponent(0.32).cgColor)
+                NSColor.white.setFill(); c.fill(); ctx.restoreGState()
+                frameBlue.setStroke(); c.lineWidth = 1.5; c.stroke()
+            }
+        }
+        ctx.restoreGState()
+    }
+}
 
-        if session.editing, let output {
-            let hidden = editingTextIndexProvider()
-            let visible = session.marks.enumerated().compactMap { $0.offset == hidden ? nil : $0.element }
-            ctx.saveGState(); ctx.translateBy(x: -screen.rect.minX, y: -screen.rect.minY); ctx.clip(to: output)
-            drawMarks(visible + (session.draft.map { [$0] } ?? []), in: ctx, sources: session.sources)
-            if let i = session.selectedMarkIndex, i != hidden, session.marks.indices.contains(i) {
-                let m = session.marks[i]
-                ctx.saveGState(); ctx.setStrokeColor(frameBlue.withAlphaComponent(0.9).cgColor)
-                ctx.setLineWidth(1.1); ctx.setLineDash(phase: 0, lengths: [4, 3]); ctx.stroke(m.boundingBox); ctx.restoreGState()
-                for (_, pos) in m.handles { drawKnob(at: pos, radius: 4.5, in: ctx) }
-            }
-            ctx.restoreGState()
-        }
-        if let local, local.intersects(bounds) {
-            ctx.saveGState()
-            let box = local.insetBy(dx: 0.7, dy: 0.7)
-            ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.32).cgColor); ctx.setLineWidth(2.6); ctx.stroke(box)
-            ctx.setStrokeColor(frameBlue.cgColor); ctx.setLineWidth(1.5); ctx.stroke(box); ctx.restoreGState()
-            if (session.editing || (session.mode != .window && session.mode != .display)),
-               session.validSelection != nil, session.gesture == nil {
-                for h in BoxHandle.allCases { drawKnob(at: h.point(in: local), radius: 4, in: ctx) }
-            }
-        }
-        if screenIndex == session.toolbarScreen {
-            if let local, let output, session.editing || (session.mode != .display && session.mode != .window) {
-                let sc = session.sources.filter { $0.rect.intersects(output) }.map(\.scale).max() ?? 1
-                let px = CGRect(x: output.minX * sc, y: output.minY * sc, width: output.width * sc, height: output.height * sc).integral
-                let vis = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
-                drawPill("\(Int(px.width)) × \(Int(px.height))", mono: true, size: 11, alpha: 0.88, radius: 7,
-                         at: CGPoint(x: max(vis.minX + 12, min(local.minX, vis.maxX - 110)),
-                                     y: local.minY - 32 >= vis.minY + 10 ? local.minY - 32 : max(vis.minY + 10, local.minY + 10)))
-            }
-            if session.gesture == nil && (output == nil || session.hintOverride != nil || (session.mode == .record && session.validSelection == nil)) {
-                let bar = shelfFrameProvider()
-                let txt = session.hintOverride ?? (session.mode.hint + t("  ·  Esc 取消", "  ·  Esc to cancel"))
-                let w = (txt as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium)]).width + 22
-                drawPill(txt, mono: false, size: 11.5, alpha: 0.78, radius: 12,
-                         at: CGPoint(x: max(8, min(bar.midX - w / 2, bounds.width - w - 8)), y: bar.minY > 36 ? bar.minY - 32 : bar.maxY + 8))
-            }
-        }
+/// Lightweight cached pill badge for dimension readout and mode hint.
+private final class OverlayPillView: NSView {
+    private let mono: Bool, fontSize: CGFloat, bgAlpha: CGFloat, radius: CGFloat
+    private var text = ""
+    private var cachedSize: CGSize = .zero
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    init(mono: Bool, fontSize: CGFloat, alpha: CGFloat, cornerRadius: CGFloat) {
+        self.mono = mono; self.fontSize = fontSize; self.bgAlpha = alpha; self.radius = cornerRadius
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var attrs: [NSAttributedString.Key: Any] {
+        [.foregroundColor: NSColor.white.withAlphaComponent(0.95),
+         .font: mono ? NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
+                     : NSFont.systemFont(ofSize: fontSize, weight: .medium)]
     }
 
-    private func drawKnob(at p: CGPoint, radius r: CGFloat, in ctx: CGContext) {
-        let c = NSBezierPath(ovalIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
-        ctx.saveGState(); ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: NSColor.black.withAlphaComponent(0.32).cgColor)
-        NSColor.white.setFill(); c.fill(); ctx.restoreGState()
-        frameBlue.setStroke(); c.lineWidth = 1.5; c.stroke()
-    }
-
-    private func drawPill(_ text: String, mono: Bool, size: CGFloat, alpha: CGFloat, radius: CGFloat, at origin: CGPoint) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .foregroundColor: NSColor.white.withAlphaComponent(0.95),
-            .font: mono ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold) : NSFont.systemFont(ofSize: size, weight: .medium)
-        ]
-        let sz = (text as NSString).size(withAttributes: attrs)
+    func measure(text: String) -> CGSize {
+        if text == self.text && cachedSize.width > 0 { return cachedSize }
         let pad: CGFloat = mono ? 9 : 11
-        let pill = rounded(CGRect(x: origin.x, y: origin.y, width: sz.width + pad * 2, height: 24), radius)
-        NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: alpha).setFill(); pill.fill()
+        let sz = (text as NSString).size(withAttributes: attrs)
+        return CGSize(width: ceil(sz.width + pad * 2), height: 24)
+    }
+
+    func update(text: String, origin: CGPoint) {
+        let changed = text != self.text
+        if changed {
+            self.text = text
+            cachedSize = measure(text: text)
+        }
+        let nextFrame = CGRect(origin: origin, size: cachedSize)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if frame != nextFrame { frame = nextFrame }
+        isHidden = false
+        CATransaction.commit()
+        if changed { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let pill = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), radius)
+        NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: bgAlpha).setFill(); pill.fill()
         NSColor.white.withAlphaComponent(0.14).setStroke(); pill.lineWidth = 1; pill.stroke()
-        (text as NSString).draw(at: CGPoint(x: origin.x + pad, y: origin.y + (24 - sz.height) / 2), withAttributes: attrs)
+        let a = attrs
+        let sz = (text as NSString).size(withAttributes: a)
+        let pad: CGFloat = mono ? 9 : 11
+        (text as NSString).draw(at: CGPoint(x: pad, y: (bounds.height - sz.height) / 2), withAttributes: a)
     }
 }
 
@@ -703,8 +958,10 @@ final class HUDTooltipView: NSView {
         let keyW: CGFloat = keyPart.map {
             max(16, ($0 as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold)]).width + 8) + 6
         } ?? 0
+        let size = CGSize(width: ceil(labelW + keyW + 18), height: 24)
+        layer?.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: size), cornerWidth: 7, cornerHeight: 7, transform: nil)
         needsDisplay = true
-        return CGSize(width: ceil(labelW + keyW + 18), height: 24)
+        return size
     }
 
     override func draw(_ dirtyRect: NSRect) {

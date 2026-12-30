@@ -31,7 +31,7 @@ final class MarkupShelf: NSView {
         shell = GlassShell(frame: frame, radius: 15, materialAlpha: 0.32, withinWindow: true)
         super.init(frame: frame)
         wantsLayer = true; layer?.masksToBounds = false
-        shadow = NSShadow(); layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.34
+        layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.34
         layer?.shadowRadius = 18; layer?.shadowOffset = CGSize(width: 0, height: -6)
         shell.autoresizingMask = [.width, .height]; addSubview(shell)
         shell.addSubview(grip)
@@ -76,13 +76,18 @@ final class MarkupShelf: NSView {
 
     func refresh() {
         for (b, t) in zip(tools, MarkTool.allCases) { b.chosen = session.tool == t }
-        undoBtn.isEnabled = session.canUndo; undoBtn.needsDisplay = true
-        redoBtn.isEnabled = session.canRedo; redoBtn.needsDisplay = true
-        scrollBtn.isEnabled = session.asset == nil; scrollBtn.needsDisplay = true
-        if #available(macOS 15, *) { recordBtn.isEnabled = session.asset == nil }
-        else { recordBtn.isEnabled = false; recordBtn.toolTip = "选区录屏需要 macOS 15" }
-        recordBtn.needsDisplay = true
-        shell.updateSurface()
+        setEnabled(undoBtn, session.canUndo)
+        setEnabled(redoBtn, session.canRedo)
+        setEnabled(scrollBtn, session.asset == nil)
+        if #available(macOS 15, *) { setEnabled(recordBtn, session.asset == nil) }
+        else { setEnabled(recordBtn, false); recordBtn.toolTip = "选区录屏需要 macOS 15" }
+    }
+
+    private func setEnabled(_ button: ToolbarButton, _ enabled: Bool) {
+        if button.isEnabled != enabled {
+            button.isEnabled = enabled
+            button.needsDisplay = true
+        }
     }
 
     @discardableResult private func add(_ icon: String, _ name: String, _ hint: String, at x: CGFloat, action: Selector) -> ToolbarButton {
@@ -237,7 +242,7 @@ final class MarkupOptionsBar: NSView {
 }
 
 private final class TextStyleButton: HoverButton {
-    let style: TextStyle; var chosen = false { didSet { needsDisplay = true } }
+    let style: TextStyle; var chosen = false { didSet { if oldValue != chosen { needsDisplay = true } } }
     init(style: TextStyle) {
         self.style = style
         super.init(frame: .zero)
@@ -285,7 +290,7 @@ private final class TextStyleButton: HoverButton {
 }
 
 private final class SizeDotButton: HoverButton {
-    let diameter: CGFloat; var chosen = false { didSet { needsDisplay = true } }
+    let diameter: CGFloat; var chosen = false { didSet { if oldValue != chosen { needsDisplay = true } } }
     init(diameter: CGFloat, label: String) { self.diameter = diameter; super.init(frame: .zero); isBordered = false; toolTip = label; setAccessibilityLabel("线条粗细 \(label)") }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
@@ -310,7 +315,7 @@ private final class SubBarTrashButton: HoverButton {
 }
 
 private final class ColorJewelButton: HoverButton {
-    let swatch: NSColor; var chosen = false { didSet { needsDisplay = true } }
+    let swatch: NSColor; var chosen = false { didSet { if oldValue != chosen { needsDisplay = true } } }
     init(color: NSColor, label: String) { swatch = color; super.init(frame: .zero); isBordered = false; toolTip = label; setAccessibilityLabel(label) }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {

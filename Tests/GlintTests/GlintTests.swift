@@ -576,3 +576,123 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     overlay.refresh()
     #expect(!overlay.isShowingCrosshairGuides)
 }
+
+@Test @MainActor func stressDual4KSelectionDragAndToolbarHover() {
+    // Simulate dual 4K displays: 1920x1080@2x (3840x2160) + vertical 1080x1920@2x (2160x3840)
+    let mainRect = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    let sideRect = CGRect(x: 1920, y: 0, width: 1080, height: 1920)
+    let mainImg = bitmap(width: 3840, height: 2160)
+    let sideImg = bitmap(width: 2160, height: 3840)
+    let frames = [ScreenFrame(rect: mainRect, image: mainImg), ScreenFrame(rect: sideRect, image: sideImg)]
+    let windows: [WindowTarget] = (0..<80).map { (i: Int) -> WindowTarget in
+        let wx = CGFloat((i * 97) % 1600)
+        let wy = CGFloat((i * 61) % 800)
+        return WindowTarget(id: CGWindowID(100 + i), rect: CGRect(x: wx, y: wy, width: 320, height: 240))
+    }
+    let session = CaptureSession(screens: frames, windows: windows, pointer: CGPoint(x: 500, y: 500))
+    let overlay0 = OverlayView(session: session, screenIndex: 0, safeRect: mainRect)
+    let overlay1 = OverlayView(session: session, screenIndex: 1, safeRect: sideRect)
+    session.onChange = { overlay0.refresh(); overlay1.refresh() }
+
+    // 1. Rapid pointer sweep across ToolShelf + gaps + screen (2,000 events)
+    let shelfFrame = overlay0.shelf.frame
+    var hoverSamples: [Double] = []
+    hoverSamples.reserveCapacity(2000)
+    for i in 0..<2000 {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let x = shelfFrame.minX - 20 + CGFloat(i % Int(shelfFrame.width + 40))
+        let y = (i % 5 == 0) ? 200 : shelfFrame.midY
+        overlay0.handlePointerMove(at: CGPoint(x: x, y: y))
+        hoverSamples.append((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+    }
+
+    // 2. Continuous 144Hz-style selection drag across dual 4K (1,000 frames)
+    var dragSamples: [Double] = []
+    dragSamples.reserveCapacity(1000)
+    session.begin(at: CGPoint(x: 100, y: 100), clicks: 1)
+    for i in 1...1000 {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let x = 100 + CGFloat(i) * 2.4
+        let y = 100 + CGFloat(i % 900)
+        session.drag(to: CGPoint(x: x, y: y))
+        dragSamples.append((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+    }
+    session.end(at: CGPoint(x: 1800, y: 980))
+
+    // 3. Window-mode rapid hover across 80 windows (500 frames)
+    session.activate(.window)
+    var windowHoverSamples: [Double] = []
+    windowHoverSamples.reserveCapacity(500)
+    for i in 0..<500 {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        overlay0.handlePointerMove(at: CGPoint(x: CGFloat((i * 37) % 1900), y: CGFloat((i * 29) % 900)))
+        windowHoverSamples.append((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+    }
+
+    func stats(_ xs: [Double]) -> (avg: Double, p95: Double, max: Double) {
+        let s = xs.sorted()
+        let avg = s.reduce(0, +) / Double(s.count)
+        let p95 = s[min(s.count - 1, Int(Double(s.count) * 0.95))]
+        return (avg, p95, s.last ?? 0)
+    }
+    let h = stats(hoverSamples), d = stats(dragSamples), w = stats(windowHoverSamples)
+    print(String(format: "[STRESS] 4K Hover(2000): avg=%.3fms p95=%.3fms max=%.3fms", h.avg, h.p95, h.max))
+    print(String(format: "[STRESS] Dual-4K Drag(1000): avg=%.3fms p95=%.3fms max=%.3fms", d.avg, d.p95, d.max))
+    print(String(format: "[STRESS] WindowHover(500): avg=%.3fms p95=%.3fms max=%.3fms", w.avg, w.p95, w.max))
+
+    // 144Hz frame budget is 6.94ms; p95 should stay well under 2ms
+    #expect(h.p95 < 2.0)
+    #expect(d.p95 < 2.0)
+    #expect(w.p95 < 2.0)
+}
+
+@Test func stressHeavyMarkup4KExportAndScrollStitching() throws {
+    // 1. Heavy markup storm: 120 marks (freehand, mosaic, arrow, rect, text, number, highlight) + 4K render & PNG encode
+    let rect = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    let frame = ScreenFrame(rect: rect, image: bitmap(width: 3840, height: 2160))
+    var marks: [Mark] = []
+    for i in 0..<120 {
+        let x = CGFloat((i * 113) % 1600 + 40), y = CGFloat((i * 71) % 850 + 40)
+        switch i % 6 {
+        case 0:
+            let pts = (0..<60).map { j in CGPoint(x: x + CGFloat(j * 3), y: y + sin(CGFloat(j) * 0.2) * 20) }
+            marks.append(Mark(tool: .pen, points: pts, color: .systemRed, width: 3))
+        case 1:
+            marks.append(Mark(tool: .mosaic, points: [CGPoint(x: x, y: y), CGPoint(x: x + 120, y: y + 60)], color: .black, width: 3))
+        case 2:
+            marks.append(Mark(tool: .arrow, points: [CGPoint(x: x, y: y), CGPoint(x: x + 140, y: y + 80)], color: .systemBlue, width: 4))
+        case 3:
+            marks.append(Mark(tool: .rectangle, points: [CGPoint(x: x, y: y), CGPoint(x: x + 160, y: y + 90)], color: .systemOrange, width: 3))
+        case 4:
+            marks.append(Mark(tool: .number, points: [CGPoint(x: x, y: y)], color: .systemBlue, width: 3, label: "\(i)"))
+        default:
+            marks.append(Mark(tool: .text, points: [CGPoint(x: x, y: y)], color: .white, width: 3, label: "Glint #\(i)", textStyle: .filled, textPointSize: 16))
+        }
+    }
+    let tRender = CFAbsoluteTimeGetCurrent()
+    let rendered = try #require(CaptureRenderer.render(selection: rect, screens: [frame], marks: marks))
+    let renderMs = (CFAbsoluteTimeGetCurrent() - tRender) * 1000
+    let tPng = CFAbsoluteTimeGetCurrent()
+    let png = try #require(CaptureRenderer.png(rendered))
+    let pngMs = (CFAbsoluteTimeGetCurrent() - tPng) * 1000
+    #expect(rendered.width == 3840 && rendered.height == 2160)
+    #expect(!png.isEmpty)
+
+    // 2. Scroll stitcher stress: 40 sequential Retina-width frames
+    let stitcher = ScrollStitcher()
+    var stitchMs: [Double] = []
+    for step in 0..<40 {
+        let img = bitmap(width: 1200, height: 600, offset: step * 180)
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let res = stitcher.append(img)
+        stitchMs.append((CFAbsoluteTimeGetCurrent() - t0) * 1000)
+        if step == 0 { #expect(res == .first) }
+        else { #expect(res == .added(step * 180)) }
+    }
+    let stitched = try #require(stitcher.image())
+    let avgStitch = stitchMs.reduce(0, +) / Double(stitchMs.count)
+    print(String(format: "[STRESS] 4K Render(120 marks)=%.1fms, PNG(%.1fMB)=%.1fms, ScrollStitch(40 frames)=%.2fms/frame (%dx%d)",
+                 renderMs, Double(png.count) / 1_048_576, pngMs, avgStitch, stitched.width, stitched.height))
+    #expect(stitched.height == 600 + 39 * 180)
+    #expect(avgStitch < 15.0)
+}

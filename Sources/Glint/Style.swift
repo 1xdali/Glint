@@ -95,8 +95,13 @@ class HoverButton: NSButton {
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
         addTrackingArea(area); tracking = area
     }
-    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+    func setHover(_ active: Bool) {
+        guard hover != active else { return }
+        hover = active
+        needsDisplay = true
+    }
+    override func mouseEntered(with event: NSEvent) { setHover(true) }
+    override func mouseExited(with event: NSEvent) { setHover(false) }
 }
 
 class HoverView: NSView {
@@ -109,8 +114,13 @@ class HoverView: NSView {
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
         addTrackingArea(area); tracking = area
     }
-    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+    func setHover(_ active: Bool) {
+        guard hover != active else { return }
+        hover = active
+        needsDisplay = true
+    }
+    override func mouseEntered(with event: NSEvent) { setHover(true) }
+    override func mouseExited(with event: NSEvent) { setHover(false) }
 }
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
@@ -136,23 +146,27 @@ final class CardView: NSView {
 
 /// Shared frosted-glass HUD shell used by ToolShelf, MarkupShelf, ScrollHud, RecordingBar.
 class GlassShell: NSView {
-    private let material = NSVisualEffectView()
+    private let material: NSVisualEffectView?
     private let materialAlpha: CGFloat
     override var isFlipped: Bool { true }
 
     init(frame: CGRect, radius: CGFloat = 15, materialAlpha: CGFloat = 0.32, withinWindow: Bool = false) {
         self.materialAlpha = materialAlpha
+        // Within full-screen 4K overlay windows, hudSurface is already 95–97% opaque;
+        // skipping withinWindow NSVisualEffectView eliminates WindowServer 4K backdrop re-blur stalls on every hover.
+        self.material = withinWindow ? nil : NSVisualEffectView()
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = radius
         layer?.masksToBounds = true
         layer?.borderWidth = 1
-        material.frame = bounds
-        material.autoresizingMask = [.width, .height]
-        material.material = .popover
-        if withinWindow { material.blendingMode = .withinWindow }
-        material.state = .active
-        addSubview(material)
+        if let material {
+            material.frame = bounds
+            material.autoresizingMask = [.width, .height]
+            material.material = .popover
+            material.state = .active
+            addSubview(material)
+        }
         updateSurface()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -161,7 +175,7 @@ class GlassShell: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = GlintTheme.hudSurface.cgColor
             layer?.borderColor = GlintTheme.hudBorder.cgColor
-            material.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0 : materialAlpha
+            material?.alphaValue = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0 : materialAlpha
         }
     }
 }
@@ -296,7 +310,7 @@ final class KeycapRow: NSView {
 
 final class ToolbarButton: HoverButton {
     let iconName: String
-    var chosen = false { didSet { needsDisplay = true } }
+    var chosen = false { didSet { if oldValue != chosen { needsDisplay = true } } }
     var primary: Bool
     var accent: NSColor?
 
@@ -323,15 +337,15 @@ final class ToolbarButton: HoverButton {
 
         let tint: NSColor = primary && isEnabled ? .white : chosen ? sel : (isEnabled ? accent ?? .labelColor : .tertiaryLabelColor)
         let side: CGFloat = primary ? 13 : 20
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: tint]
-        let ts = (title as NSString).size(withAttributes: attrs)
+        let attrs: [NSAttributedString.Key: Any]? = primary ? [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: tint] : nil
+        let ts = attrs.map { (title as NSString).size(withAttributes: $0) } ?? .zero
         let left = (bounds.width - (side + (primary ? ts.width + 4 : 0))) / 2
         if !DuotoneIcons.draw(iconName, in: CGRect(x: left, y: (bounds.height - side) / 2, width: side, height: side),
                               primary: tint, secondaryAlpha: chosen ? 0.20 : 0.13), let image {
             drawTinted(image, in: CGRect(x: left, y: (bounds.height - image.size.height) / 2,
                                          width: image.size.width, height: image.size.height), color: tint)
         }
-        if primary { (title as NSString).draw(at: CGPoint(x: left + side + 4, y: (bounds.height - ts.height) / 2), withAttributes: attrs) }
+        if primary, let attrs { (title as NSString).draw(at: CGPoint(x: left + side + 4, y: (bounds.height - ts.height) / 2), withAttributes: attrs) }
     }
 }
 
@@ -348,6 +362,7 @@ final class ToolShelf: NSView {
     private var modeButtons: [ToolbarButton] = []
     private let separator = HairlineView()
     private let cancelButton = ToolbarButton(icon: "xmark", label: t("取消", "Cancel"), hint: t("取消  Esc", "Cancel  Esc"))
+    private var lastShadowBounds: CGRect = .zero
     let confirmButton = ToolbarButton(icon: "checkmark", label: t("开始", "Start"), hint: t("确认  ↩", "Confirm  ↩"), primary: true)
 
     init(session: CaptureSession) {
@@ -356,7 +371,7 @@ final class ToolShelf: NSView {
         shell = GlassShell(frame: CGRect(origin: .zero, size: size), radius: 14, materialAlpha: 0.30, withinWindow: true)
         super.init(frame: CGRect(origin: .zero, size: size))
         wantsLayer = true; layer?.masksToBounds = false
-        shadow = NSShadow(); layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.34
+        layer?.shadowColor = NSColor.black.cgColor; layer?.shadowOpacity = 0.34
         layer?.shadowRadius = 16; layer?.shadowOffset = CGSize(width: 0, height: -5)
         shell.autoresizingMask = [.width, .height]; addSubview(shell)
 
@@ -383,14 +398,20 @@ final class ToolShelf: NSView {
         cancelButton.isHidden = !show
         confirmButton.isHidden = !show
         if show {
-            confirmButton.isEnabled = session.outputRect != nil
-            confirmButton.title = session.mode == .ocr ? t("识别", "OCR") : session.mode == .scroll ? t("开始", "Start") : t("录制", "Record")
-            confirmButton.toolTip = confirmButton.title + "  ↩"
-            confirmButton.setAccessibilityLabel(confirmButton.title)
-            confirmButton.needsDisplay = true
+            let nextEnabled = session.outputRect != nil
+            let nextTitle = session.mode == .ocr ? t("识别", "OCR") : session.mode == .scroll ? t("开始", "Start") : t("录制", "Record")
+            if confirmButton.isEnabled != nextEnabled || confirmButton.title != nextTitle {
+                confirmButton.isEnabled = nextEnabled
+                confirmButton.title = nextTitle
+                confirmButton.toolTip = nextTitle + "  ↩"
+                confirmButton.setAccessibilityLabel(nextTitle)
+                confirmButton.needsDisplay = true
+            }
         }
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 14, cornerHeight: 14, transform: nil)
-        shell.updateSurface()
+        if bounds != lastShadowBounds {
+            lastShadowBounds = bounds
+            layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 14, cornerHeight: 14, transform: nil)
+        }
     }
 
     private func place(_ b: ToolbarButton, x: CGFloat, width: CGFloat = 31, action: Selector) {
