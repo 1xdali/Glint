@@ -444,6 +444,25 @@ final class CameraTile {
     func close() { window.orderOut(nil); worker.async { [session] in session.stopRunning() } }
 }
 
+private final class MovieReviewWindow: NSWindow {
+    var onSpace: () -> Void = {}, onCopy: () -> Void = {}, onSave: () -> Void = {}, onEscape: () -> Void = {}
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown {
+            let f = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if event.keyCode == 53 { onEscape(); return }
+            if event.keyCode == 49 && f.isEmpty { onSpace(); return }
+            if f.contains(.command) {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "c": onCopy(); return
+                case "s": onSave(); return
+                default: break
+                }
+            }
+        }
+        super.sendEvent(event)
+    }
+}
+
 @MainActor
 final class MovieReview: NSObject, NSWindowDelegate {
     let window: NSWindow, content: NSView
@@ -457,7 +476,12 @@ final class MovieReview: NSObject, NSWindowDelegate {
     init(asset: AVAsset, duration: Double, format: MovieFormat, folder: URL, preferences: Preferences, interrupted: Bool = false, initialFrame: CGImage? = nil) {
         self.asset = asset; self.duration = duration; self.format = format; self.folder = folder; prefs = preferences
         let f = CGRect(x: 0, y: 0, width: 644, height: 472); content = CanvasView(frame: f)
-        window = NSWindow(contentRect: f, styleMask: [.titled, .closable], backing: .buffered, defer: false); super.init()
+        let rw = MovieReviewWindow(contentRect: f, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window = rw; super.init()
+        rw.onSpace = { [weak self] in self?.playPause() }
+        rw.onCopy = { [weak self] in self?.copyFile() }
+        rw.onSave = { [weak self] in self?.saveFile() }
+        rw.onEscape = { [weak self] in guard let self, !self.exporting else { return }; self.window.close() }
         window.title = t("Glint · 录制预览", "Glint · Recording Preview"); window.isReleasedWhenClosed = false; window.delegate = self; window.contentView = content
 
         let stage = NSView(frame: CGRect(x: 18, y: 16, width: 608, height: 332)); stage.wantsLayer = true; stage.layer?.cornerRadius = 12; stage.layer?.masksToBounds = true

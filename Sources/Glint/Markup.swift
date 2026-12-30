@@ -1,8 +1,8 @@
 import AppKit
 
 enum MarkTool: String, CaseIterable {
-    case rectangle = "r", ellipse = "o", line = "l", arrow = "a", pen = "p"
-    case text = "t", number = "n", mosaic = "m", cover = "b", highlight = "h"
+    case arrow = "a", rectangle = "r", ellipse = "o", line = "l", pen = "p"
+    case text = "t", number = "n", highlight = "h", mosaic = "m", cover = "b"
 
     var title: String {
         switch self {

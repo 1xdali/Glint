@@ -695,4 +695,74 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
                  renderMs, Double(png.count) / 1_048_576, pngMs, avgStitch, stitched.width, stitched.height))
     #expect(stitched.height == 600 + 39 * 180)
     #expect(avgStitch < 15.0)
+    let thumb = try #require(stitcher.image(maxHeight: 420))
+    #expect(thumb.height == 420)
+}
+
+@Test func shottrNudgeDuplicateSpaceDragAndOCRHelpers() {
+    let rect = CGRect(x: 0, y: 0, width: 500, height: 400)
+    let frame = ScreenFrame(rect: rect, image: bitmap(width: 500, height: 400))
+    let session = CaptureSession(screens: [frame], pointer: CGPoint(x: 40, y: 40))
+
+    // Space-drag repositions active selection mid-drag
+    session.begin(at: CGPoint(x: 40, y: 40), clicks: 1)
+    session.drag(to: CGPoint(x: 140, y: 120))
+    #expect(session.selection == CGRect(x: 40, y: 40, width: 100, height: 80))
+    session.drag(to: CGPoint(x: 140, y: 120), space: true)
+    session.drag(to: CGPoint(x: 170, y: 140), space: true)
+    #expect(session.selection == CGRect(x: 70, y: 60, width: 100, height: 80))
+    session.end(at: CGPoint(x: 170, y: 140))
+
+    // Arrow nudge moves & Option-arrow resizes selection
+    #expect(session.nudge(dx: 10, dy: -5, resize: false))
+    #expect(session.validSelection == CGRect(x: 80, y: 55, width: 100, height: 80))
+    #expect(session.nudge(dx: 12, dy: 8, resize: true))
+    #expect(session.validSelection == CGRect(x: 80, y: 55, width: 112, height: 88))
+
+    // Duplicate & nudge selected mark
+    session.use(.rectangle)
+    session.begin(at: CGPoint(x: 90, y: 65), clicks: 1)
+    session.end(at: CGPoint(x: 130, y: 95))
+    #expect(session.duplicateSelectedMark())
+    #expect(session.marks.count == 2)
+    #expect(session.selectedMarkIndex == 1)
+    #expect(session.marks[1].points[0] == CGPoint(x: 102, y: 77))
+    #expect(session.nudge(dx: 5, dy: -2, resize: false))
+    #expect(session.marks[1].points[0] == CGPoint(x: 107, y: 75))
+
+    // Smart OCR line joining (CJK seamless, English space, paragraphs preserved) & URL detection
+    let joined = TextRecognition.joinLines("第一行中文\n第二行中文\n\nHello\nworld\nhttps://github.com/1xdali/Glint")
+    #expect(joined == "第一行中文第二行中文\n\nHello world https://github.com/1xdali/Glint")
+    #expect(TextRecognition.firstURL(in: joined)?.absoluteString == "https://github.com/1xdali/Glint")
+}
+
+@Test func markupPreferencesPersistAndBracketSteppingWorks() {
+    let suite = "org.glint.test.markup.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let prefs = Preferences(defaults)
+
+    let rect = CGRect(x: 0, y: 0, width: 400, height: 300)
+    let frame = ScreenFrame(rect: rect, image: bitmap(width: 400, height: 300))
+
+    let s1 = CaptureSession(screens: [frame], pointer: .zero, markupPreferences: prefs)
+    s1.selection = rect
+    s1.use(.arrow)
+    s1.setActiveColor(.systemGreen)
+    #expect(s1.stepActiveSize(delta: 1))
+    #expect(s1.thickness == 6.0)
+    s1.use(.text)
+    s1.setActiveTextStyle(.filled)
+    #expect(s1.stepActiveSize(delta: 1))
+    #expect(s1.textPointSize == 16)
+
+    // New session restores persisted thickness, text style, point size, and per-tool color
+    let s2 = CaptureSession(screens: [frame], pointer: .zero, markupPreferences: prefs)
+    #expect(s2.thickness == 6.0)
+    #expect(s2.textStyle == .filled)
+    #expect(s2.textPointSize == 16)
+    let savedArrow = s2.ink[.arrow]?.usingColorSpace(.sRGB)
+    let expectedGreen = NSColor.systemGreen.usingColorSpace(.sRGB)
+    #expect(savedArrow != nil && expectedGreen != nil)
+    #expect(abs((savedArrow?.greenComponent ?? 0) - (expectedGreen?.greenComponent ?? 1)) < 0.02)
 }

@@ -165,6 +165,38 @@ final class Preferences {
         get { defaults.bool(forKey: "copy-and-save") }
         set { defaults.set(newValue, forKey: "copy-and-save") }
     }
+
+    var markupThickness: CGFloat {
+        get {
+            let v = defaults.double(forKey: "markup-thickness")
+            return v > 0 ? CGFloat(v) : 3
+        }
+        set { defaults.set(Double(newValue), forKey: "markup-thickness") }
+    }
+
+    var markupTextStyle: TextStyle {
+        get { TextStyle(rawValue: defaults.integer(forKey: "markup-text-style")) ?? .plain }
+        set { defaults.set(newValue.rawValue, forKey: "markup-text-style") }
+    }
+
+    var markupTextPointSize: CGFloat {
+        get {
+            let v = defaults.double(forKey: "markup-text-size")
+            return v >= 10 ? CGFloat(v) : 14
+        }
+        set { defaults.set(Double(newValue), forKey: "markup-text-size") }
+    }
+
+    func markupColor(for tool: MarkTool) -> NSColor? {
+        guard let arr = defaults.array(forKey: "markup-color-\(tool.rawValue)") as? [Double], arr.count == 4 else { return nil }
+        return NSColor(srgbRed: arr[0], green: arr[1], blue: arr[2], alpha: arr[3])
+    }
+
+    func setMarkupColor(_ color: NSColor, for tool: MarkTool) {
+        guard let c = color.usingColorSpace(.sRGB) else { return }
+        defaults.set([Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), Double(c.alphaComponent)],
+                     forKey: "markup-color-\(tool.rawValue)")
+    }
 }
 
 enum PNGFiles {

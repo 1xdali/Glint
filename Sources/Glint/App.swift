@@ -113,7 +113,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 } else {
                     let frames = try await DesktopCapture.snapshots(content: content, displays: displays, including: settingsID)
                     guard captureRequest == req, displayRevision == rev else { restoreSettings(); return }
-                    let cap = CaptureSession(screens: frames, windows: DesktopCapture.windowTargets(including: settingsID), pointer: pointer)
+                    let cap = CaptureSession(screens: frames, windows: DesktopCapture.windowTargets(including: settingsID), pointer: pointer, markupPreferences: preferences)
                     showOverlay(cap, displays: displays, transform: transform, content: content)
                 }
             } catch {
@@ -167,6 +167,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             w.acceptsMouseMovedEvents = true; w.isOpaque = true; w.backgroundColor = .black; w.hasShadow = false
             let v = OverlayView(session: capture, screenIndex: i, safeRect: d.visible); w.contentView = v; w.initialFirstResponder = v
+            v.startDisplayLink()
             captureWindows.append(w)
         }
         refreshOverlays(capture)
@@ -195,7 +196,12 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 active.transferPointer(p)
             }
         }
-        NSCursor.crosshair.set()
+        if captureWindows.indices.contains(capture.toolbarScreen),
+           let v = captureWindows[capture.toolbarScreen].contentView as? OverlayView {
+            v.syncInitialCursor()
+        } else {
+            NSCursor.crosshair.set()
+        }
     }
 
     private func refreshOverlays(_ capture: CaptureSession) {
@@ -212,7 +218,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     }
 
     private func dismissOverlay(restore: Bool = true) {
-        captureWindows.compactMap { $0.contentView as? OverlayView }.forEach { $0.hideRecordBar() }
+        captureWindows.compactMap { $0.contentView as? OverlayView }.forEach { $0.stopDisplayLink(); $0.hideRecordBar() }
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
         if let localPointerMonitor { NSEvent.removeMonitor(localPointerMonitor); self.localPointerMonitor = nil }
         pointerTimer?.invalidate(); pointerTimer = nil
@@ -309,8 +315,22 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     }
 
     private func pin(_ img: CGImage) {
-        let w = PinWindow(image: img, onCopy: { [weak self] i in Task { _ = try? await self?.publishAsync(i, save: false) } },
-                          onSave: { [weak self] i in Task { _ = try? await self?.publishAsync(i, save: true) } })
+        let w = PinWindow(image: img,
+                          onCopy: { [weak self] i in Task { _ = try? await self?.publishAsync(i, save: false) } },
+                          onSave: { [weak self] i in Task { _ = try? await self?.publishAsync(i, save: true) } },
+                          onOCR: { [weak self] i in
+                              Task { @MainActor [weak self] in
+                                  guard let self else { return }
+                                  do {
+                                      let text = try await TextRecognition.read(i)
+                                      NSPasteboard.general.clearContents()
+                                      NSPasteboard.general.setString(text, forType: .string)
+                                      self.showToast(t("已复制识别文字", "Text copied"))
+                                  } catch {
+                                      self.showToast(error.localizedDescription)
+                                  }
+                              }
+                          })
         w.onDismiss = { [weak self, weak w] in self?.pinned.removeAll { $0 === w } }; w.show(); pinned.append(w)
     }
 

@@ -2,10 +2,16 @@ import AppKit
 
 final class CaptureWindow: NSPanel {
     weak var session: CaptureSession?
+    private(set) var isSpaceHeld = false
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyUp, event.keyCode == 49 {
+            isSpaceHeld = false
+            super.sendEvent(event)
+            return
+        }
         if event.type == .keyDown, let session {
             if let v = contentView as? OverlayView, v.isEnteringText {
                 let f = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -15,10 +21,17 @@ final class CaptureWindow: NSPanel {
                 }
                 super.sendEvent(event); return
             }
+            if event.keyCode == 49, case .select = session.gesture {
+                isSpaceHeld = true
+                return
+            }
             let f = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let ov = contentView as? OverlayView
             if event.keyCode == 53 {
                 if let ov, !ov.recordBar.isHidden { ov.hideRecordBar(); return }
+                if session.editing && (session.tool != nil || session.selectedMarkIndex != nil) {
+                    session.tool = nil; session.selectedMarkIndex = nil; session.onChange(); return
+                }
                 session.onCancel(); return
             }
             if event.keyCode == 36 || event.keyCode == 76 {
@@ -26,10 +39,18 @@ final class CaptureWindow: NSPanel {
                 session.onCommit(false); return
             }
             if (event.keyCode == 51 || event.keyCode == 117), session.deleteSelectedMark() { return }
+            // Arrow key pixel-nudge for selection or selected mark (Shift = 10pt, Option = resize selection)
+            if (123...126).contains(event.keyCode), !f.contains(.command), !f.contains(.control) {
+                let step: CGFloat = f.contains(.shift) ? 10 : 1
+                let dx: CGFloat = event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0
+                let dy: CGFloat = event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0
+                if session.nudge(dx: dx, dy: dy, resize: f.contains(.option)) { return }
+            }
             if f.contains(.command) {
                 switch event.charactersIgnoringModifiers?.lowercased() {
                 case "c": session.onCommit(false); return
                 case "s": session.onCommit(true); return
+                case "d": if session.duplicateSelectedMark() { return }
                 case "z": if f.contains(.shift) { session.redo() } else { session.undo() }; return
                 default: break
                 }
@@ -48,6 +69,8 @@ final class CaptureWindow: NSPanel {
             } else if !f.contains(.control), !f.contains(.option), session.editing,
                       let k = event.charactersIgnoringModifiers?.lowercased() {
                 if let t = MarkTool(rawValue: k) { session.use(t); return }
+                if k == "[" { if session.stepActiveSize(delta: -1) { return } }
+                if k == "]" { if session.stepActiveSize(delta: 1) { return } }
                 if k == "v" { session.tool = nil; session.selectedMarkIndex = nil; session.onChange(); return }
                 if k == "i" { session.onPin(); return }
                 if k == "x" { session.onRecognize(); return }
@@ -75,6 +98,8 @@ final class OverlayView: NSView, NSTextViewDelegate {
     private let dimPill = OverlayPillView(mono: true, fontSize: 11, alpha: 0.88, cornerRadius: 7)
     private let hintPill = OverlayPillView(mono: false, fontSize: 11.5, alpha: 0.78, cornerRadius: 12)
     private var lastCursor: NSCursor?
+    private var displayLink: CADisplayLink?
+    private var lastDisplayLinkPoint: CGPoint?
     private var gripStart: CGPoint = .zero
     private var textEntry: (editor: InlineTextEditor, point: CGPoint, idx: Int?)?
     private var tracking: NSTrackingArea?
@@ -139,6 +164,34 @@ final class OverlayView: NSView, NSTextViewDelegate {
         refresh()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        displayLink?.invalidate()
+    }
+
+    func startDisplayLink() {
+        guard displayLink == nil else { return }
+        let link = self.displayLink(target: self, selector: #selector(onDisplayLink(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastDisplayLinkPoint = nil
+    }
+
+    @objc private func onDisplayLink(_ link: CADisplayLink) {
+        guard let window, window.isVisible, screenIndex == session.toolbarScreen else { return }
+        let mouse = NSEvent.mouseLocation
+        let winPt = window.convertPoint(fromScreen: mouse)
+        let loc = convert(winPt, from: nil)
+        guard loc != lastDisplayLinkPoint else { return }
+        lastDisplayLinkPoint = loc
+        updateCursor(at: loc)
+        handlePointerMove(at: loc)
+    }
 
     func refresh() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -288,14 +341,29 @@ final class OverlayView: NSView, NSTextViewDelegate {
         addTrackingArea(area); tracking = area
     }
 
+    func syncInitialCursor() {
+        let loc = CGPoint(x: session.hoverPoint.x - screen.rect.minX, y: session.hoverPoint.y - screen.rect.minY)
+        lastCursor = nil
+        updateCursor(at: loc)
+    }
+
     override func mouseEntered(with event: NSEvent) { lastCursor = nil; updateCursor(event) }
     private func updateCursor(_ event: NSEvent) {
-        let next = cursor(at: convert(event.locationInWindow, from: nil))
+        updateCursor(at: convert(event.locationInWindow, from: nil))
+    }
+
+    private func updateCursor(at loc: CGPoint) {
+        let next = cursor(at: loc)
         if lastCursor !== next {
             lastCursor = next
             next.set()
         }
     }
+
+    private static let blankCursor: NSCursor = {
+        let img = NSImage(size: CGSize(width: 1, height: 1))
+        return NSCursor(image: img, hotSpot: .zero)
+    }()
 
     func isOverToolbar(desktopPoint p: CGPoint) -> Bool {
         let loc = CGPoint(x: p.x - screen.rect.minX, y: p.y - screen.rect.minY)
@@ -310,6 +378,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
     func cursor(at loc: CGPoint) -> NSCursor {
         if case let .resize(_, _, handle) = session.gesture { return handle.resizeCursor }
         if isOverToolbar(localPoint: loc) { return .arrow }
+        if shouldShowCrosshairGuides(at: loc) { return Self.blankCursor }
         if !session.editing && (session.mode == .window || session.mode == .display) { return .pointingHand }
         if let sel = session.validSelection {
             let p = desktopPoint(loc)
@@ -465,7 +534,8 @@ final class OverlayView: NSView, NSTextViewDelegate {
         tooltipView.isHidden = true
     }
     override func mouseDragged(with e: NSEvent) {
-        session.drag(to: pt(e), shift: e.modifierFlags.contains(.shift))
+        let space = (window as? CaptureWindow)?.isSpaceHeld == true
+        session.drag(to: pt(e), shift: e.modifierFlags.contains(.shift), space: space)
         if case .resize = session.gesture { updateCursor(e) }
         updateGuides(at: convert(e.locationInWindow, from: nil))
     }
@@ -588,6 +658,7 @@ private extension BoxHandle {
 private final class CrosshairGuidesView: NSView {
     private let hLine = CALayer()
     private let vLine = CALayer()
+    private let crosshairLayer = CALayer()
     private let pixelScale: CGFloat
     private var lastSnapped: CGPoint?
 
@@ -615,8 +686,42 @@ private final class CrosshairGuidesView: NSView {
         vLine.position = CGPoint(x: -10, y: 0)
         vLine.contents = Self.makeDashedLine(length: Int(ceil(frame.height * pixelScale)), horizontal: false, scale: pixelScale)
         layer?.addSublayer(vLine)
+
+        // Synchronized crisp custom '+' crosshair rendered in the same CALayer transaction
+        // so the crosshair and dashed guides never detach from each other.
+        let crossSize: CGFloat = 23
+        crosshairLayer.contentsScale = pixelScale
+        crosshairLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        crosshairLayer.bounds = CGRect(x: 0, y: 0, width: crossSize, height: crossSize)
+        crosshairLayer.position = CGPoint(x: -20, y: -20)
+        crosshairLayer.contents = Self.makeCrosshair(size: crossSize, scale: pixelScale)
+        layer?.addSublayer(crosshairLayer)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    private static func makeCrosshair(size: CGFloat, scale: CGFloat) -> CGImage? {
+        let px = Int((size * scale).rounded())
+        guard px > 0,
+              let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        let mid = size / 2
+        let arm: CGFloat = 9
+        // Subtle dark halo for legibility on pure-white areas
+        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45))
+        ctx.setLineWidth(2.2)
+        ctx.move(to: CGPoint(x: mid - arm, y: mid)); ctx.addLine(to: CGPoint(x: mid + arm, y: mid))
+        ctx.move(to: CGPoint(x: mid, y: mid - arm)); ctx.addLine(to: CGPoint(x: mid, y: mid + arm))
+        ctx.strokePath()
+        // Razor-sharp 1pt white core
+        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.96))
+        ctx.setLineWidth(1.0)
+        ctx.move(to: CGPoint(x: mid - arm, y: mid)); ctx.addLine(to: CGPoint(x: mid + arm, y: mid))
+        ctx.move(to: CGPoint(x: mid, y: mid - arm)); ctx.addLine(to: CGPoint(x: mid, y: mid + arm))
+        ctx.strokePath()
+        return ctx.makeImage()
+    }
 
     private static func makeDashedLine(length: Int, horizontal: Bool, scale: CGFloat) -> CGImage? {
         guard length > 0 else { return nil }
@@ -629,10 +734,9 @@ private final class CrosshairGuidesView: NSView {
 
         memset(ptr, 0, h * ctx.bytesPerRow)
         let dashPx = max(2, Int((2.0 * scale).rounded()))
-        let gapPx = max(3, Int((3.5 * scale).rounded()))
+        let gapPx = max(3, Int((3.0 * scale).rounded()))
         let period = dashPx + gapPx
-        // Crisp single-tone translucent white hairline (premultiplied RGBA)
-        let alpha: UInt8 = 158
+        let alpha: UInt8 = 165
         let rgb: UInt8 = alpha
         for i in 0..<length {
             let on = (i % period) < dashPx
@@ -669,6 +773,7 @@ private final class CrosshairGuidesView: NSView {
         isHidden = false
         hLine.position = CGPoint(x: 0, y: snapped.y)
         vLine.position = CGPoint(x: snapped.x, y: 0)
+        crosshairLayer.position = snapped
         CATransaction.commit()
     }
 }

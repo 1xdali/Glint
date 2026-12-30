@@ -55,6 +55,7 @@ final class CaptureSession {
     var thickness: CGFloat = 3
     var textStyle: TextStyle = .plain
     var textPointSize: CGFloat = 12
+    private let markupPrefs: Preferences?
     var shelfOrigin: CGPoint?
     var onChange: () -> Void = {}, onCommit: (Bool) -> Void = { _ in }, onCancel: () -> Void = {}
     var onText: (CGPoint, Int?) -> Void = { _, _ in }, onPin: () -> Void = {}, onRecognize: () -> Void = {}
@@ -78,11 +79,22 @@ final class CaptureSession {
         }
     }
 
-    init(screens: [ScreenFrame], windows: [WindowTarget] = [], pointer: CGPoint) {
-        self.screens = screens; self.windows = windows
+    static let thicknessPresets: [CGFloat] = [1.5, 3.0, 6.0]
+    static let textPointSizes: [CGFloat] = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 72]
+
+    init(screens: [ScreenFrame], windows: [WindowTarget] = [], pointer: CGPoint, markupPreferences: Preferences? = nil) {
+        self.screens = screens; self.windows = windows; self.markupPrefs = markupPreferences
         bounds = screens.reduce(.null) { $0.union($1.rect) }
         hoverPoint = pointer
         toolbarScreen = screens.firstIndex { $0.rect.contains(pointer) } ?? 0
+        if let prefs = markupPreferences {
+            thickness = prefs.markupThickness
+            textStyle = prefs.markupTextStyle
+            textPointSize = prefs.markupTextPointSize
+            for t in MarkTool.allCases {
+                if let c = prefs.markupColor(for: t) { ink[t] = c }
+            }
+        }
     }
 
     private func snap(_ old: [Mark]) {
@@ -92,7 +104,10 @@ final class CaptureSession {
     func use(_ t: MarkTool) { tool = tool == t ? nil : t; selectedMarkIndex = nil; onChange() }
 
     func setActiveColor(_ c: NSColor) {
-        if let tool = optionsTool { ink[tool] = c }
+        if let tool = optionsTool {
+            ink[tool] = c
+            markupPrefs?.setMarkupColor(c, for: tool)
+        }
         if let i = selectedMarkIndex, marks.indices.contains(i) {
             snap(marks)
             marks[i].color = c
@@ -102,6 +117,7 @@ final class CaptureSession {
 
     func setActiveThickness(_ w: CGFloat) {
         thickness = w
+        markupPrefs?.markupThickness = w
         if let i = selectedMarkIndex, marks.indices.contains(i) {
             snap(marks)
             marks[i].width = w
@@ -111,6 +127,7 @@ final class CaptureSession {
 
     func setActiveTextStyle(_ s: TextStyle) {
         textStyle = s
+        markupPrefs?.markupTextStyle = s
         if let i = selectedMarkIndex, marks.indices.contains(i), marks[i].tool == .text {
             snap(marks)
             marks[i].textStyle = s
@@ -120,12 +137,34 @@ final class CaptureSession {
 
     func setActiveTextPointSize(_ size: CGFloat) {
         textPointSize = size
+        markupPrefs?.markupTextPointSize = size
         if let i = selectedMarkIndex, marks.indices.contains(i), marks[i].tool == .text,
            marks[i].resolvedTextPointSize != size {
             snap(marks)
             marks[i].textPointSize = size
         }
         onChange()
+    }
+
+    @discardableResult func stepActiveSize(delta: Int) -> Bool {
+        guard editing, let opt = optionsTool, opt.hasWidth else { return false }
+        if opt == .text {
+            let current = selectedMarkIndex.flatMap { marks.indices.contains($0) ? marks[$0].resolvedTextPointSize : nil } ?? textPointSize
+            let sizes = Self.textPointSizes
+            let idx = sizes.enumerated().min(by: { abs($0.element - current) < abs($1.element - current) })?.offset ?? 2
+            let nextIdx = max(0, min(sizes.count - 1, idx + delta))
+            guard sizes[nextIdx] != current else { return false }
+            setActiveTextPointSize(sizes[nextIdx])
+            return true
+        } else {
+            let current = selectedMarkIndex.flatMap { marks.indices.contains($0) ? marks[$0].width : nil } ?? thickness
+            let presets = Self.thicknessPresets
+            let idx = current < 2.2 ? 0 : current > 4.5 ? 2 : 1
+            let nextIdx = max(0, min(presets.count - 1, idx + delta))
+            guard nextIdx != idx else { return false }
+            setActiveThickness(presets[nextIdx])
+            return true
+        }
     }
 
     func addText(_ value: String, at p: CGPoint, replacing idx: Int? = nil) {
@@ -162,6 +201,40 @@ final class CaptureSession {
         guard let i = selectedMarkIndex, marks.indices.contains(i) else { return false }
         snap(marks); marks.remove(at: i); selectedMarkIndex = nil; onChange(); return true
     }
+
+    @discardableResult func duplicateSelectedMark() -> Bool {
+        guard editing, let i = selectedMarkIndex, marks.indices.contains(i) else { return false }
+        snap(marks)
+        let copy = marks[i].translated(by: CGPoint(x: 12, y: 12))
+        marks.append(copy)
+        selectedMarkIndex = marks.count - 1
+        onChange()
+        return true
+    }
+
+    @discardableResult func nudge(dx: CGFloat, dy: CGFloat, resize: Bool) -> Bool {
+        if editing, !resize, let i = selectedMarkIndex, marks.indices.contains(i) {
+            snap(marks)
+            marks[i] = marks[i].translated(by: CGPoint(x: dx, y: dy))
+            onChange()
+            return true
+        }
+        guard let rect = validSelection, asset == nil else { return false }
+        let next: CGRect
+        if resize {
+            let w = max(8, min(bounds.maxX - rect.minX, rect.width + dx))
+            let h = max(8, min(bounds.maxY - rect.minY, rect.height + dy))
+            next = CGRect(x: rect.minX, y: rect.minY, width: w, height: h)
+        } else {
+            next = moved(rect, by: CGPoint(x: dx, y: dy), within: bounds)
+        }
+        guard next != rect else { return false }
+        selection = next
+        onChange()
+        return true
+    }
+
+    private var spaceMoveLast: CGPoint?
 
     func hover(at p: CGPoint) {
         hoverPoint = p; if asset != nil { return }
@@ -231,11 +304,23 @@ final class CaptureSession {
         selectedMarkIndex = nil; tool = nil; shelfOrigin = nil; selection = nil; gesture = .select(p); onChange()
     }
 
-    func drag(to rawPoint: CGPoint, shift: Bool = false) {
+    func drag(to rawPoint: CGPoint, shift: Bool = false, space: Bool = false) {
         let lim = asset?.rect ?? bounds, p = clamp(rawPoint, to: lim)
         hoverPoint = p
         switch gesture {
-        case let .select(s): selection = spanning(s, shift ? clamp(snapSquare(from: s, to: p), to: lim) : p)
+        case let .select(s):
+            if space, let cur = selection {
+                let prev = spaceMoveLast ?? p
+                let d = CGPoint(x: p.x - prev.x, y: p.y - prev.y)
+                let shifted = moved(cur, by: d, within: lim)
+                let actual = CGPoint(x: shifted.minX - cur.minX, y: shifted.minY - cur.minY)
+                selection = shifted
+                gesture = .select(CGPoint(x: s.x + actual.x, y: s.y + actual.y))
+                spaceMoveLast = p
+            } else {
+                spaceMoveLast = nil
+                selection = spanning(s, shift ? clamp(snapSquare(from: s, to: p), to: lim) : p)
+            }
         case let .move(s, o): selection = moved(o, by: CGPoint(x: p.x - s.x, y: p.y - s.y), within: lim)
         case let .resize(s, o, h): selection = h.resize(o, by: CGPoint(x: p.x - s.x, y: p.y - s.y), within: lim)
         case let .moveMark(i, s, o, _): if marks.indices.contains(i) { marks[i] = o.translated(by: CGPoint(x: p.x - s.x, y: p.y - s.y)) }
@@ -258,6 +343,7 @@ final class CaptureSession {
     }
 
     func end(at p: CGPoint, shift: Bool = false) {
+        spaceMoveLast = nil
         guard let active = gesture else { return }
         drag(to: p, shift: shift)
         switch active {

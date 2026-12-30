@@ -110,22 +110,20 @@ final class ScrollStitcher {
     func image(maxHeight: Int? = nil) -> CGImage? {
         guard let last else { return nil }
         let height = addedHeight + last.height
-        let full: CGImage
-        if topStrips.isEmpty && bottomStrips.isEmpty { full = last }
-        else {
-            guard let ctx = makeBitmap(width: last.width, height: height) else { return nil }
-            ctx.setBlendMode(.copy)
-            var y = height
-            for s in topStrips + [last] + bottomStrips { y -= s.height; ctx.draw(s, in: CGRect(x: 0, y: y, width: s.width, height: s.height)) }
-            guard let stitched = ctx.makeImage() else { return nil }
-            full = stitched
+        let ratio: CGFloat = maxHeight.map { height > $0 ? CGFloat($0) / CGFloat(height) : 1 } ?? 1
+        if topStrips.isEmpty && bottomStrips.isEmpty && ratio == 1 { return last }
+        let outW = max(1, Int((CGFloat(last.width) * ratio).rounded()))
+        let outH = max(1, Int((CGFloat(height) * ratio).rounded()))
+        guard let ctx = makeBitmap(width: outW, height: outH) else { return nil }
+        ctx.interpolationQuality = ratio < 1 ? .medium : .none
+        ctx.setBlendMode(.copy)
+        var y = CGFloat(outH)
+        for s in topStrips + [last] + bottomStrips {
+            let sh = CGFloat(s.height) * ratio
+            y -= sh
+            ctx.draw(s, in: CGRect(x: 0, y: y, width: CGFloat(outW), height: max(1, ceil(sh))))
         }
-        guard let maxHeight, height > maxHeight else { return full }
-        let ratio = CGFloat(maxHeight) / CGFloat(height)
-        let sw = max(1, Int((CGFloat(full.width) * ratio).rounded())), sh = max(1, Int((CGFloat(height) * ratio).rounded()))
-        guard let tCtx = makeBitmap(width: sw, height: sh) else { return full }
-        tCtx.interpolationQuality = .high; tCtx.draw(full, in: CGRect(x: 0, y: 0, width: sw, height: sh))
-        return tCtx.makeImage() ?? full
+        return ctx.makeImage()
     }
 }
 
