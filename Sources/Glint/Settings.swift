@@ -142,7 +142,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
         // Row E: Capture Mode Order (Drag to Reorder)
         let my: CGFloat = 176
-        sCard.addSubview(DuotoneIconView(name: "arrow.left.arrow.right", frame: CGRect(x: 15, y: my + 14, width: 17, height: 17)))
+        sCard.addSubview(DuotoneIconView(name: "line.3.horizontal", frame: CGRect(x: 15, y: my + 14, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("截图类型顺序", "Toolbar Order"), size: 13, weight: .medium, frame: CGRect(x: 40, y: my + 13, width: 140, height: 18)))
         resetModeOrderBtn = ActionPillButton(title: t("恢复默认", "Reset"), style: .secondary)
         resetModeOrderBtn.target = self; resetModeOrderBtn.action = #selector(resetModeOrder)
