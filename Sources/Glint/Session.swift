@@ -4,8 +4,14 @@ enum CaptureMode: String, CaseIterable {
     case region, window, display, scroll, record, ocr
     var title: String {
         switch self {
-        case .region: return t("区域", "Region"); case .window: return t("窗口", "Window"); case .display: return t("全屏", "Display")
+        case .region: return t("区域", "Area"); case .window: return t("窗口", "Window"); case .display: return t("全屏", "Screen")
         case .scroll: return t("滚动", "Scroll"); case .record: return t("录屏", "Record"); case .ocr: return t("识别文字", "OCR")
+        }
+    }
+    var shortTitle: String {
+        switch self {
+        case .region: return t("区域", "Area"); case .window: return t("窗口", "Window"); case .display: return t("全屏", "Screen")
+        case .scroll: return t("滚动", "Scroll"); case .record: return t("录屏", "Record"); case .ocr: return t("文字", "OCR")
         }
     }
     var symbol: String {
@@ -39,6 +45,7 @@ final class CaptureSession {
     let bounds: CGRect
     var selection: CGRect?
     var mode: CaptureMode = .region
+    var orderedModes: [CaptureMode] { markupPrefs?.captureModeOrder ?? CaptureMode.allCases }
     var toolbarScreen: Int
     private(set) var hoverPoint: CGPoint
     private(set) var windowTarget: WindowTarget?

@@ -3,7 +3,7 @@ import ServiceManagement
 
 @MainActor
 final class SettingsController: NSObject, NSWindowDelegate {
-    private enum L { static let w: CGFloat = 520, h: CGFloat = 518, m: CGFloat = 20, inner = w - 2 * m }
+    private enum L { static let w: CGFloat = 520, h: CGFloat = 608, m: CGFloat = 20, inner = w - 2 * m }
     let window: NSWindow, content: NSView, preferences: Preferences
     var register: (Shortcut, ShortcutAction) -> Bool = { _, _ in false }
     var onClearShortcut: (ShortcutAction) -> Void = { _ in }
@@ -11,6 +11,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     var failed: Set<ShortcutAction> = []
 
     private let permissionCheck: () -> Bool
+    private var closeBtn: SettingsCloseButton?
     private var permBtn = PermissionInlineLink(), langPill = LanguageSegmentPill()
     private var cards: [ShortcutAction: ShortcutBentoCard] = [:]
     private var dirPath = makeLabel("", size: 12, color: .secondaryLabelColor, align: .right)
@@ -21,13 +22,15 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private var namingPopover: NSPopover?
     private var copySaveSwitch = NSSwitch()
     private var accentBtns: [AccentJewelButton] = []
+    private var modeOrderStrip: CaptureModeOrderStripView?
+    private var resetModeOrderBtn = ActionPillButton(title: "", style: .secondary)
     private var loginSwitch = NSSwitch(), loginStatus = makeLabel("", size: 11, color: .secondaryLabelColor, align: .right)
     private var loginApproval = ActionPillButton(title: "", style: .secondary)
     private var monitor: Any?
     private(set) var recording: ShortcutAction?
 
-    static var appVersion: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.6" }
-    static var appBuild: String { (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "7" }
+    static var appVersion: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.7" }
+    static var appBuild: String { (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "9" }
 
     init(preferences: Preferences, permissionCheck: @escaping () -> Bool = CGPreflightScreenCaptureAccess) {
         self.preferences = preferences; self.permissionCheck = permissionCheck
@@ -57,6 +60,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         close.toolTip = t("关闭设置 (⌘W)", "Close Settings (⌘W)")
         close.setAccessibilityLabel(t("关闭设置", "Close Settings"))
         content.addSubview(close)
+        closeBtn = close
 
         // Brand and language
         let iconView = NSImageView(image: GlintIcon.selected.image(size: 64))
@@ -86,8 +90,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
             content.addSubview(c); cards[act] = c
         }
 
-        // 3. Preferences Card (4 crisp 44px rows: Location, Naming, Auto-Save, Accent)
-        let sCard = CraftCardView(frame: CGRect(x: L.m, y: 178, width: L.inner, height: 176)); content.addSubview(sCard)
+        // 3. Preferences Card (4 crisp 44px rows + Drag-to-Reorder Capture Mode row)
+        let sCard = CraftCardView(frame: CGRect(x: L.m, y: 178, width: L.inner, height: 266)); content.addSubview(sCard)
         // Row A: Save Location
         sCard.addSubview(DuotoneIconView(name: "folder", frame: CGRect(x: 15, y: 14, width: 17, height: 17)))
         sCard.addSubview(makeLabel(t("保存位置", "Location"), size: 13, weight: .medium, frame: CGRect(x: 40, y: 13, width: 72, height: 18)))
@@ -134,9 +138,31 @@ final class SettingsController: NSObject, NSWindowDelegate {
             let b = AccentJewelButton(accent: a); b.tag = i; b.target = self; b.action = #selector(pickAccent(_:))
             b.frame = CGRect(x: sx + CGFloat(i) * 26, y: ay + 11, width: 22, height: 22); sCard.addSubview(b); accentBtns.append(b)
         }
+        sCard.addSubview(HairlineView(frame: CGRect(x: 15, y: 176, width: L.inner - 30, height: 1)))
+
+        // Row E: Capture Mode Order (Drag to Reorder)
+        let my: CGFloat = 176
+        sCard.addSubview(DuotoneIconView(name: "arrow.left.arrow.right", frame: CGRect(x: 15, y: my + 14, width: 17, height: 17)))
+        sCard.addSubview(makeLabel(t("截图类型顺序", "Toolbar Order"), size: 13, weight: .medium, frame: CGRect(x: 40, y: my + 13, width: 140, height: 18)))
+        resetModeOrderBtn = ActionPillButton(title: t("恢复默认", "Reset"), style: .secondary)
+        resetModeOrderBtn.target = self; resetModeOrderBtn.action = #selector(resetModeOrder)
+        resetModeOrderBtn.fontSize = 11.5; resetModeOrderBtn.cornerRadius = 6
+        resetModeOrderBtn.frame = CGRect(x: L.inner - 78, y: my + 10, width: 64, height: 24)
+        resetModeOrderBtn.isHidden = preferences.captureModeOrder == CaptureMode.allCases
+        sCard.addSubview(resetModeOrderBtn)
+
+        let strip = CaptureModeOrderStripView(modes: preferences.captureModeOrder,
+                                              frame: CGRect(x: 15, y: my + 40, width: L.inner - 30, height: 36))
+        strip.onChange = { [weak self] order in
+            guard let self else { return }
+            self.preferences.captureModeOrder = order
+            self.resetModeOrderBtn.isHidden = order == CaptureMode.allCases
+        }
+        sCard.addSubview(strip)
+        modeOrderStrip = strip
 
         // 4. System & About Card (3 crisp 44px rows: Permission, Launch at Login, About + Guide)
-        let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 366, width: L.inner, height: 132)); content.addSubview(sysCard)
+        let sysCard = CraftCardView(frame: CGRect(x: L.m, y: 456, width: L.inner, height: 132)); content.addSubview(sysCard)
 
         // Row A: Screen Permission
         sysCard.addSubview(DuotoneIconView(name: "record.circle", frame: CGRect(x: 15, y: 14, width: 17, height: 17)))
@@ -179,10 +205,11 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
     func show() { permBtn.granted = permissionCheck(); refreshShortcuts(); NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
     func windowWillClose(_ n: Notification) { stopRecording() }
-    func windowDidResignKey(_ n: Notification) { stopRecording() }
+    func windowDidResignKey(_ n: Notification) { stopRecording(); closeBtn?.needsDisplay = true }
     func windowDidBecomeKey(_ n: Notification) {
         refreshLogin(); permBtn.granted = permissionCheck()
         hideStandardWindowButtons()
+        closeBtn?.needsDisplay = true
     }
 
     private func hideStandardWindowButtons() {
@@ -193,7 +220,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     @objc private func openPerm() { if !permissionCheck() { openScreenPermissionSettings() } }
     @objc private func openGuide() { onShowGuide() }
 
-    private func refreshShortcuts() {
+    func refreshShortcuts() {
         for a in ShortcutAction.allCases {
             let cur = preferences.activeShortcut(a)
             let canReset = cur.map { !$0.matches(a.defaultKey) } ?? true
@@ -245,6 +272,11 @@ final class SettingsController: NSObject, NSWindowDelegate {
     @objc private func pickAccent(_ s: NSButton) {
         guard GlintAccent.allCases.indices.contains(s.tag) else { return }
         preferences.accent = GlintAccent.allCases[s.tag]; refreshAccent()
+    }
+    @objc private func resetModeOrder() {
+        preferences.captureModeOrder = CaptureMode.allCases
+        modeOrderStrip?.setOrder(CaptureMode.allCases, animated: true)
+        resetModeOrderBtn.isHidden = true
     }
     private func redrawTree(_ v: NSView) { v.needsDisplay = true; for sub in v.subviews { redrawTree(sub) } }
 
@@ -439,19 +471,36 @@ private final class SettingsCloseButton: HoverButton {
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        let accent = GlintTheme.isDark(effectiveAppearance) ? frameBlue : glintBlue
-        let shape = rounded(bounds.insetBy(dx: 1.5, dy: 1.5), 6)
-        GlintTheme.cardFill.setFill()
-        shape.fill()
-        if hover || isHighlighted {
-            accent.withAlphaComponent(isHighlighted ? 0.16 : 0.08).setFill()
-            shape.fill()
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let active = (window?.isKeyWindow ?? true) || hover || isHighlighted
+        let d: CGFloat = 13
+        let dotRect = CGRect(x: ((bounds.width - d) / 2).rounded(), y: ((bounds.height - d) / 2).rounded(), width: d, height: d)
+        let dot = NSBezierPath(ovalIn: dotRect)
+
+        if active {
+            let fill = isHighlighted
+                ? NSColor(srgbRed: 0.85, green: 0.25, blue: 0.22, alpha: 1)
+                : NSColor(srgbRed: 1.0, green: 0.373, blue: 0.341, alpha: 1)
+            fill.setFill(); dot.fill()
+            NSColor(srgbRed: 0.78, green: 0.22, blue: 0.19, alpha: 0.55).setStroke()
+            dot.lineWidth = 0.75; dot.stroke()
+        } else {
+            (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.14)).setFill()
+            dot.fill()
+            (dark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.08)).setStroke()
+            dot.lineWidth = 0.75; dot.stroke()
         }
-        GlintTheme.cardBorder.setStroke()
-        shape.lineWidth = 1
-        shape.stroke()
-        let primary: NSColor = hover || isHighlighted ? accent : .secondaryLabelColor
-        _ = DuotoneIcons.draw("xmark", in: bounds.insetBy(dx: 5, dy: 5), primary: primary)
+
+        if hover || isHighlighted {
+            let xColor = NSColor(srgbRed: 0.30, green: 0.0, blue: 0.0, alpha: isHighlighted ? 0.90 : 0.72)
+            let p = NSBezierPath()
+            let inset: CGFloat = 3.6
+            p.move(to: CGPoint(x: dotRect.minX + inset, y: dotRect.minY + inset))
+            p.line(to: CGPoint(x: dotRect.maxX - inset, y: dotRect.maxY - inset))
+            p.move(to: CGPoint(x: dotRect.maxX - inset, y: dotRect.minY + inset))
+            p.line(to: CGPoint(x: dotRect.minX + inset, y: dotRect.maxY - inset))
+            xColor.setStroke(); p.lineWidth = 1.25; p.lineCapStyle = .round; p.stroke()
+        }
     }
 }
 
@@ -672,5 +721,225 @@ private final class NamingTokenPill: HoverButton {
         } else {
             (title as NSString).draw(at: CGPoint(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
         }
+    }
+}
+
+private final class ModeOrderChipView: HoverView {
+    let mode: CaptureMode
+    var dragging = false { didSet { needsDisplay = true } }
+    var slotIndex: Int = 0 {
+        didSet {
+            toolTip = "\(mode.title)  \(slotIndex + 1)"
+            if oldValue != slotIndex { needsDisplay = true }
+        }
+    }
+
+    init(mode: CaptureMode) {
+        self.mode = mode
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: dragging ? .closedHand : .openHand)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let accent = dark ? frameBlue : glintBlue
+        let path = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 7)
+
+        if dragging {
+            (dark ? NSColor(srgbRed: 0.17, green: 0.18, blue: 0.21, alpha: 1) : NSColor.white).setFill()
+            path.fill()
+            accent.withAlphaComponent(0.82).setStroke()
+            path.lineWidth = 1.25
+            path.stroke()
+        } else if hover {
+            (dark ? NSColor.white.withAlphaComponent(0.11) : NSColor.white).setFill()
+            path.fill()
+            (dark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.15)).setStroke()
+            path.lineWidth = 0.85
+            path.stroke()
+        } else {
+            if let ctx = NSGraphicsContext.current?.cgContext, !dark {
+                ctx.saveGState()
+                ctx.setShadow(offset: CGSize(width: 0, height: -0.8), blur: 1.5, color: NSColor.black.withAlphaComponent(0.06).cgColor)
+                NSColor.white.setFill(); path.fill()
+                ctx.restoreGState()
+            } else {
+                (dark ? NSColor.white.withAlphaComponent(0.07) : NSColor.white).setFill()
+                path.fill()
+            }
+            (dark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.085)).setStroke()
+            path.lineWidth = 0.75
+            path.stroke()
+        }
+
+        let fg: NSColor = dragging ? accent : .labelColor
+        let iconColor: NSColor = dragging ? accent : (hover ? .labelColor : .secondaryLabelColor)
+        let isEN = GlintTheme.currentLanguage == .en
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: isEN ? 10.5 : 11.5, weight: dragging ? .semibold : .medium),
+            .foregroundColor: fg
+        ]
+        let tNS = mode.shortTitle as NSString
+        let tSz = tNS.size(withAttributes: attrs)
+        let iconSz: CGFloat = isEN ? 10.5 : 11.5
+        let gap: CGFloat = isEN ? 3 : 3.5
+        let totalW = iconSz + gap + tSz.width
+        let startX = ((bounds.width - totalW) / 2).rounded()
+
+        if let img = symbol(mode.symbol, mode.title, size: isEN ? 10 : 10.5, weight: .medium) {
+            drawTinted(img, in: CGRect(x: startX, y: ((bounds.height - iconSz) / 2).rounded(), width: iconSz, height: iconSz), color: iconColor)
+        }
+        tNS.draw(at: CGPoint(x: startX + iconSz + gap, y: ((bounds.height - tSz.height) / 2).rounded()), withAttributes: attrs)
+    }
+}
+
+private final class CaptureModeOrderStripView: NSView {
+    private(set) var modes: [CaptureMode]
+    private var chips: [CaptureMode: ModeOrderChipView] = [:]
+    private var draggedMode: CaptureMode?
+    private var dragOffsetX: CGFloat = 0
+    private var pushedClosedHand = false
+    var onChange: ([CaptureMode]) -> Void = { _ in }
+    override var isFlipped: Bool { true }
+
+    private let insetX: CGFloat = 4
+    private let insetY: CGFloat = 4
+    private let gap: CGFloat = 5
+
+    init(modes: [CaptureMode], frame: CGRect) {
+        self.modes = modes
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        for mode in modes {
+            let chip = ModeOrderChipView(mode: mode)
+            addSubview(chip)
+            chips[mode] = chip
+        }
+        layoutChips(animated: false)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var chipWidth: CGFloat {
+        let count = CGFloat(max(1, modes.count))
+        return (bounds.width - insetX * 2 - gap * (count - 1)) / count
+    }
+
+    private func slotRect(for index: Int) -> CGRect {
+        let w = chipWidth
+        let h = bounds.height - insetY * 2
+        let x0 = (insetX + CGFloat(index) * (w + gap)).rounded()
+        let x1 = index == modes.count - 1 ? (bounds.width - insetX).rounded() : (insetX + CGFloat(index) * (w + gap) + w).rounded()
+        return CGRect(x: x0, y: insetY, width: x1 - x0, height: h)
+    }
+
+    func setOrder(_ newOrder: [CaptureMode], animated: Bool) {
+        modes = newOrder
+        layoutChips(animated: animated)
+    }
+
+    private func layoutChips(animated: Bool, excluding excluded: CaptureMode? = nil) {
+        let apply = {
+            for (idx, mode) in self.modes.enumerated() {
+                guard let chip = self.chips[mode] else { continue }
+                chip.slotIndex = idx
+                guard mode != excluded else { continue }
+                let target = self.slotRect(for: idx)
+                if animated {
+                    chip.animator().frame = target
+                } else {
+                    chip.frame = target
+                }
+            }
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.17
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                apply()
+            }
+        } else {
+            apply()
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = GlintTheme.isDark(effectiveAppearance)
+        let tray = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), 8.5)
+        (dark ? NSColor.white.withAlphaComponent(0.035) : NSColor.black.withAlphaComponent(0.035)).setFill()
+        tray.fill()
+        (dark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06)).setStroke()
+        tray.lineWidth = 0.75
+        tray.stroke()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard let hitMode = modes.first(where: { chips[$0]?.frame.contains(p) == true }),
+              let chip = chips[hitMode] else { return }
+        draggedMode = hitMode
+        dragOffsetX = p.x - chip.frame.minX
+        chip.dragging = true
+        // Bring dragged chip above siblings with subtle tactile lift
+        addSubview(chip, positioned: .above, relativeTo: nil)
+        chip.layer?.zPosition = 100
+        chip.layer?.shadowColor = NSColor.black.cgColor
+        chip.layer?.shadowOpacity = 0.22
+        chip.layer?.shadowRadius = 7
+        chip.layer?.shadowOffset = CGSize(width: 0, height: -2)
+        chip.layer?.shadowPath = CGPath(roundedRect: chip.bounds, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
+        if !pushedClosedHand { NSCursor.closedHand.push(); pushedClosedHand = true }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.12
+            chip.animator().frame = chip.frame.offsetBy(dx: 0, dy: -1.5)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let hitMode = draggedMode, let chip = chips[hitMode] else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        let w = chipWidth
+        let minX = insetX - 2
+        let maxX = bounds.width - insetX - w + 2
+        let newX = min(maxX, max(minX, p.x - dragOffsetX))
+        chip.frame = CGRect(x: newX, y: insetY - 1.5, width: w, height: bounds.height - insetY * 2)
+
+        let center = newX + w / 2
+        let step = w + gap
+        let rawIdx = Int(((center - insetX - w / 2) / step).rounded())
+        let targetIdx = min(modes.count - 1, max(0, rawIdx))
+        if let curIdx = modes.firstIndex(of: hitMode), curIdx != targetIdx {
+            modes.remove(at: curIdx)
+            modes.insert(hitMode, at: targetIdx)
+            layoutChips(animated: true, excluding: hitMode)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let hitMode = draggedMode, let chip = chips[hitMode],
+              let finalIdx = modes.firstIndex(of: hitMode) else { return }
+        draggedMode = nil
+        if pushedClosedHand { NSCursor.pop(); pushedClosedHand = false }
+        let finalRect = slotRect(for: finalIdx)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.15
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            chip.animator().frame = finalRect
+        }, completionHandler: {
+            MainActor.assumeIsolated {
+                chip.dragging = false
+                chip.layer?.zPosition = 0
+                chip.layer?.shadowOpacity = 0
+                chip.slotIndex = finalIdx
+                self.window?.invalidateCursorRects(for: chip)
+            }
+        })
+        onChange(modes)
     }
 }

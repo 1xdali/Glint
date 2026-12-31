@@ -207,6 +207,25 @@ final class Preferences {
         defaults.set(now.timeIntervalSince1970, forKey: "recent-capture-mode-at")
     }
 
+    var captureModeOrder: [CaptureMode] {
+        get {
+            guard let raw = defaults.stringArray(forKey: "capture-mode-order") else { return CaptureMode.allCases }
+            return Self.normalizeModeOrder(raw.compactMap(CaptureMode.init(rawValue:)))
+        }
+        set {
+            let normalized = Self.normalizeModeOrder(newValue)
+            defaults.set(normalized.map(\.rawValue), forKey: "capture-mode-order")
+        }
+    }
+
+    private static func normalizeModeOrder(_ input: [CaptureMode]) -> [CaptureMode] {
+        var seen: Set<CaptureMode> = []
+        var result: [CaptureMode] = []
+        for m in input where seen.insert(m).inserted { result.append(m) }
+        for m in CaptureMode.allCases where seen.insert(m).inserted { result.append(m) }
+        return result
+    }
+
     func setMarkupColor(_ color: NSColor, for tool: MarkTool) {
         guard let c = color.usingColorSpace(.sRGB) else { return }
         defaults.set([Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), Double(c.alphaComponent)],

@@ -359,6 +359,7 @@ final class ToolShelf: NSView {
     }
     private weak var session: CaptureSession?
     private let shell: GlassShell
+    private let modes: [CaptureMode]
     private var modeButtons: [ToolbarButton] = []
     private let separator = HairlineView()
     private let cancelButton = ToolbarButton(icon: "xmark", label: t("取消", "Cancel"), hint: t("取消  Esc", "Cancel  Esc"))
@@ -367,6 +368,7 @@ final class ToolShelf: NSView {
 
     init(session: CaptureSession) {
         self.session = session
+        self.modes = session.orderedModes
         let size = Self.size(for: session)
         shell = GlassShell(frame: CGRect(origin: .zero, size: size), radius: 14, materialAlpha: 0.30, withinWindow: true)
         super.init(frame: CGRect(origin: .zero, size: size))
@@ -376,7 +378,7 @@ final class ToolShelf: NSView {
         shell.autoresizingMask = [.width, .height]; addSubview(shell)
 
         var x: CGFloat = 8
-        for (i, mode) in CaptureMode.allCases.enumerated() {
+        for (i, mode) in modes.enumerated() {
             let b = ToolbarButton(icon: mode.symbol, label: mode.title, hint: "\(mode.title)  \(i + 1)"); b.tag = i
             place(b, x: x, action: #selector(selectMode(_:))); x += 34; modeButtons.append(b)
         }
@@ -390,7 +392,7 @@ final class ToolShelf: NSView {
 
     func refresh() {
         guard let session else { return }
-        for (m, b) in zip(CaptureMode.allCases, modeButtons) {
+        for (m, b) in zip(modes, modeButtons) {
             b.chosen = m == session.mode; b.setAccessibilityValue(b.chosen ? "已选中" : "")
         }
         let show = Self.showsActions(for: session)
@@ -417,7 +419,10 @@ final class ToolShelf: NSView {
     private func place(_ b: ToolbarButton, x: CGFloat, width: CGFloat = 31, action: Selector) {
         b.frame = CGRect(x: x, y: 7, width: width, height: 32); b.target = self; b.action = action; shell.addSubview(b)
     }
-    @objc private func selectMode(_ s: NSButton) { session?.activate(CaptureMode.allCases[s.tag]) }
+    @objc private func selectMode(_ s: NSButton) {
+        guard modes.indices.contains(s.tag) else { return }
+        session?.activate(modes[s.tag])
+    }
     @objc private func cancel() { session?.onCancel() }
     @objc private func confirm() { session?.mode == .record ? session?.onRecord(confirmButton) : session?.onCommit(false) }
 }

@@ -60,10 +60,11 @@ final class CaptureWindow: NSPanel {
                     session.activate(session.mode == .window ? .region : .window)
                     return
                 }
+                let modes = session.orderedModes
                 if let k = event.charactersIgnoringModifiers, let num = Int(k),
-                   (1...CaptureMode.allCases.count).contains(num) {
+                   (1...modes.count).contains(num) {
                     ov?.hideRecordBar()
-                    session.activate(CaptureMode.allCases[num - 1])
+                    session.activate(modes[num - 1])
                     return
                 }
             } else if !f.contains(.control), !f.contains(.option), session.editing,

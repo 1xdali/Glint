@@ -116,6 +116,11 @@ enum DuotoneIcons {
             poly([(2.6, 4.6), (7.8, 4.6), (9.6, 6.4), (17.4, 6.4), (17.4, 15.8), (2.6, 15.8)])
         case "doc.text":
             rr(4.2, 2.8, 11.6, 14.4, 2.2); seg([(7.2, 7.6), (12.8, 7.6), (7.2, 10.6), (12.8, 10.6), (7.2, 13.4), (10.4, 13.4)])
+        case "arrow.left.arrow.right":
+            rr(2.8, 4.4, 14.4, 11.2, 2.4, stroke: false)
+            seg([(4.0, 7.4), (16.0, 7.4), (4.0, 12.6), (16.0, 12.6)])
+            poly([(13.2, 4.8), (16.0, 7.4), (13.2, 10.0)], close: false, fill: false)
+            poly([(6.8, 10.0), (4.0, 12.6), (6.8, 15.2)], close: false, fill: false)
         case "power":
             ctx.fillEllipse(in: CGRect(x: 3.4, y: 3.8, width: 13.2, height: 13.2))
             ctx.addArc(center: CGPoint(x: 10, y: 10.6), radius: 6.2, startAngle: -.pi * 0.28, endAngle: .pi * 1.28, clockwise: false)

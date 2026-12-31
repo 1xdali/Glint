@@ -483,7 +483,7 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     }
     let primary = try #require(guide.content.subviews.compactMap { $0 as? NSButton }
         .first { $0.identifier?.rawValue == "welcome-primary" })
-    #expect(primary.title == "打开系统设置")
+    #expect(primary.title == "授权录屏权限")
     #expect(primary.keyEquivalent == "\r")
     primary.performClick(nil)
     #expect(requests == 1)
@@ -491,7 +491,7 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
 
     allowed = true
     guide.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
-    #expect(primary.title == "试一次")
+    #expect(primary.title == "开始第一次截图")
     primary.performClick(nil)
     #expect(results == [true])
 
@@ -901,4 +901,59 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(win.currentText == "第三段结论(已删符号)\nSecond paragraph single line")
     win.toggleBlockSelection(at: 0)
     #expect(win.currentText == "第三段结论(已删符号)\nSecond paragraph single line\n第一段合并后的单行内容")
+}
+
+@Test @MainActor func captureModeOrderPersistsAndAppliesToShelfAndNumberKeys() {
+    let suite = "glint.mode.order.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let prefs = Preferences(defaults)
+
+    // Default matches CaptureMode.allCases
+    #expect(prefs.captureModeOrder == CaptureMode.allCases)
+
+    // Custom order persists and normalizes missing/duplicate entries
+    let custom: [CaptureMode] = [.ocr, .scroll, .region, .window, .display, .record]
+    prefs.captureModeOrder = custom
+    #expect(prefs.captureModeOrder == custom)
+
+    prefs.captureModeOrder = [.scroll, .scroll, .ocr]
+    #expect(prefs.captureModeOrder.prefix(2) == [.scroll, .ocr])
+    #expect(prefs.captureModeOrder.count == CaptureMode.allCases.count)
+
+    // CaptureSession & CaptureWindow number keys follow custom order
+    prefs.captureModeOrder = custom
+    let rect = CGRect(x: 0, y: 0, width: 400, height: 300)
+    let session = CaptureSession(screens: [ScreenFrame(rect: rect, image: bitmap(width: 400, height: 300))],
+                                 pointer: .zero, markupPreferences: prefs)
+    #expect(session.orderedModes == custom)
+    let w = CaptureWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+    w.session = session
+    let ev1 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber,
+                               context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18)!
+    w.sendEvent(ev1)
+    #expect(session.mode == .ocr)
+    let ev2 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber,
+                               context: nil, characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19)!
+    w.sendEvent(ev2)
+    #expect(session.mode == .scroll)
+}
+
+@Test @MainActor func welcomeSupportsRecordingNewCaptureShortcut() {
+    var registered: Shortcut?
+    let w = Welcome(
+        shortcut: "⌥⇧A",
+        access: { true },
+        requestAccess: {},
+        onRegisterShortcut: { key in registered = key; return true },
+        onClearShortcut: { registered = nil },
+        done: { _ in }
+    )
+    w.startRecording()
+    #expect(w.recording)
+    let newKey = ShortcutAction.display.defaultKey
+    w.receive(newKey)
+    #expect(!w.recording)
+    #expect(registered == newKey)
+    #expect(w.shortcutDisplay == newKey.display)
 }

@@ -38,6 +38,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if self.settings?.recording != nil, let key = self.preferences.activeShortcut(a) { self.settings?.receive(key) }
+                else if self.guide?.recording == true, let key = self.preferences.activeShortcut(a) { self.guide?.receive(key) }
                 else { self.start(a) }
             }
         }
@@ -337,8 +338,31 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     }
 
     private func showGuide() {
-        let c = Welcome(shortcut: preferences.activeShortcut(.capture)?.display) { [weak self] tryCap in
-            UserDefaults.standard.set(true, forKey: "welcome-v2-complete"); self?.guide?.window.close(); if tryCap { self?.start(.capture) }
+        if let existing = guide, existing.window.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            existing.window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let c = Welcome(
+            shortcut: preferences.activeShortcut(.capture)?.display,
+            onRegisterShortcut: { [weak self] key in
+                guard let self, self.registry.register(key, for: .capture) else { return false }
+                self.preferences.setShortcut(key, for: .capture)
+                self.conflicts.remove(.capture)
+                self.refreshMenu()
+                self.settings?.refreshShortcuts()
+                return true
+            },
+            onClearShortcut: { [weak self] in
+                guard let self else { return }
+                self.registry.unregister(.capture)
+                self.preferences.clearShortcut(for: .capture)
+                self.conflicts.remove(.capture)
+                self.refreshMenu()
+                self.settings?.refreshShortcuts()
+            }
+        ) { [weak self] tryCap in
+            UserDefaults.standard.set(true, forKey: "welcome-v2-complete"); self?.guide?.window.close(); self?.guide = nil; if tryCap { self?.start(.capture) }
         }
         guide = c; NSApp.activate(ignoringOtherApps: true); c.window.makeKeyAndOrderFront(nil)
     }
