@@ -865,3 +865,40 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
                                  now: t0.addingTimeInterval(Preferences.recentModeTimeout + 1))
     #expect(expired.mode == .region)
 }
+
+@Test @MainActor func ocrWindowOrderedClickStitchingAndDeselect() {
+    let img = bitmap(width: 400, height: 300)
+    let blocks = [
+        OCRBlock(box: CGRect(x: 0.05, y: 0.10, width: 0.6, height: 0.15), text: "第一段合并后的单行内容", rawText: "第一段\n合并后的单行内容"),
+        OCRBlock(box: CGRect(x: 0.05, y: 0.40, width: 0.5, height: 0.12), text: "Second paragraph single line", rawText: "Second paragraph\nsingle line"),
+        OCRBlock(box: CGRect(x: 0.05, y: 0.70, width: 0.4, height: 0.10), text: "第三段结论", rawText: "第三段结论")
+    ]
+    let doc = OCRDocument(blocks: blocks,
+                          fullText: blocks.map(\.rawText).joined(separator: "\n"),
+                          joinedText: blocks.map(\.text).joined(separator: "\n"))
+    let win = OCRWindow(image: img, document: doc)
+
+    // Click in custom order: 2 -> 0 -> 1
+    win.toggleBlockSelection(at: 2)
+    win.toggleBlockSelection(at: 0)
+    win.toggleBlockSelection(at: 1)
+    let expected = "第三段结论\n第一段合并后的单行内容\nSecond paragraph single line"
+    #expect(win.currentText == expected)
+    #expect(win.previewTextView.string == expected)
+    #expect(!win.previewScrollView.frame.isNull)
+    #expect(win.previewScrollView.frame.width > 100)
+    #expect(win.previewScrollView.frame.height > 80)
+
+    // Clicking block 0 again deselects it and keeps remaining order
+    win.toggleBlockSelection(at: 0)
+    #expect(win.currentText == "第三段结论\nSecond paragraph single line")
+    #expect(win.previewTextView.string == "第三段结论\nSecond paragraph single line")
+
+    // Manual edit in preview is preserved when copying and when appending another clicked block
+    #expect(win.previewTextView.isEditable)
+    win.previewTextView.string = "第三段结论(已删符号)\nSecond paragraph single line"
+    win.textDidChange(Notification(name: NSText.didChangeNotification, object: win.previewTextView))
+    #expect(win.currentText == "第三段结论(已删符号)\nSecond paragraph single line")
+    win.toggleBlockSelection(at: 0)
+    #expect(win.currentText == "第三段结论(已删符号)\nSecond paragraph single line\n第一段合并后的单行内容")
+}

@@ -164,6 +164,7 @@ final class RecordOptionsBar: NSView {
 
     private func layoutControls() {
         let top: CGFloat = pointsUp ? Self.caretHeight : 0
+        layer?.shadowPath = CGPath(roundedRect: CGRect(x: 0, y: top, width: bounds.width, height: Self.bodyHeight), cornerWidth: 12, cornerHeight: 12, transform: nil)
         format.frame = CGRect(x: 10, y: top + 9, width: 82, height: 24)
         div1.frame = CGRect(x: 100, y: top + 12, width: 1, height: 18)
         for (i, btn) in [sound, mic, camera, cursor].enumerated() {

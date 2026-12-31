@@ -186,7 +186,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         }
         lastTrackedPoint = transform.point(NSEvent.mouseLocation)
         pointerTimer = Timer.scheduledTimer(withTimeInterval: 0.032, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 guard let self, let active = self.session, active.gesture == nil else { return }
                 let p = transform.point(NSEvent.mouseLocation); guard p != self.lastTrackedPoint else { return }
                 self.lastTrackedPoint = p
@@ -262,7 +262,8 @@ final class GlintApp: NSObject, NSApplicationDelegate {
             defer { busy = false }
             do {
                 if mode == .ocr {
-                    let res = OCRWindow(text: try await TextRecognition.read(output))
+                    let doc = try await TextRecognition.analyze(output)
+                    let res = OCRWindow(image: output, document: doc)
                     restoreSettings(); ocr = res; NSApp.activate(ignoringOtherApps: true); res.window.makeKeyAndOrderFront(nil)
                 } else {
                     let written = try await publishAsync(output, save: save)
