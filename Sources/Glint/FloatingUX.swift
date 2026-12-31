@@ -133,7 +133,7 @@ private final class PinContentView: HoverView {
 
     func showBadge(_ text: String) {
         badge.stringValue = text
-        let w = ceil((text as NSString).size(withAttributes: [.font: badge.font!]).width) + 20
+        let w = min(max(44, bounds.width - 12), ceil((text as NSString).size(withAttributes: [.font: badge.font!]).width) + 20)
         badge.frame = CGRect(x: (bounds.width - w) / 2, y: bounds.height - 32, width: w, height: 22)
         badge.alphaValue = 1
         badgeTask?.cancel()

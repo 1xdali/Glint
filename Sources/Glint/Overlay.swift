@@ -98,6 +98,7 @@ final class OverlayView: NSView, NSTextViewDelegate {
     private let dimPill = OverlayPillView(mono: true, fontSize: 11, alpha: 0.88, cornerRadius: 7)
     private let hintPill = OverlayPillView(mono: false, fontSize: 11.5, alpha: 0.78, cornerRadius: 12)
     private var lastCursor: NSCursor?
+    private var cursorHidden = false
     private var displayLink: CADisplayLink?
     private var lastDisplayLinkPoint: CGPoint?
     private var gripStart: CGPoint = .zero
@@ -180,6 +181,13 @@ final class OverlayView: NSView, NSTextViewDelegate {
         displayLink?.invalidate()
         displayLink = nil
         lastDisplayLinkPoint = nil
+        setSystemCursorHidden(false)
+    }
+
+    private func setSystemCursorHidden(_ hidden: Bool) {
+        guard hidden != cursorHidden else { return }
+        cursorHidden = hidden
+        if hidden { NSCursor.hide() } else { NSCursor.unhide() }
     }
 
     @objc private func onDisplayLink(_ link: CADisplayLink) {
@@ -253,7 +261,9 @@ final class OverlayView: NSView, NSTextViewDelegate {
 
         let showKnobs = (session.editing || (session.mode != .window && session.mode != .display))
             && session.validSelection != nil && session.gesture == nil
-        selectionChromeView.update(selection: (local != nil && local!.intersects(bounds)) ? local : nil, showKnobs: showKnobs)
+        let windowStyle = !session.editing && session.mode == .window
+        selectionChromeView.update(selection: (local != nil && local!.intersects(bounds)) ? local : nil,
+                                   showKnobs: showKnobs, rounded: windowStyle)
 
         let hasMarks = session.editing && output != nil && (!session.marks.isEmpty || session.draft != nil)
         if hasMarks, let clipped {
@@ -270,9 +280,17 @@ final class OverlayView: NSView, NSTextViewDelegate {
                 let sc = session.sources.filter { $0.rect.intersects(output) }.map(\.scale).max() ?? 1
                 let px = CGRect(x: output.minX * sc, y: output.minY * sc, width: output.width * sc, height: output.height * sc).integral
                 let vis = safeRect.offsetBy(dx: -screen.rect.minX, dy: -screen.rect.minY)
-                let origin = CGPoint(x: max(vis.minX + 12, min(local.minX, vis.maxX - 110)),
+                let txt = "\(Int(px.width)) × \(Int(px.height))"
+                let pillSz = dimPill.measure(text: txt)
+                var origin = CGPoint(x: max(vis.minX + 12, min(local.minX, vis.maxX - pillSz.width - 12)),
                                      y: local.minY - 32 >= vis.minY + 10 ? local.minY - 32 : max(vis.minY + 10, local.minY + 10))
-                dimPill.update(text: "\(Int(px.width)) × \(Int(px.height))", origin: origin)
+                let obstacles = [shelf, markup, optionsBar, recordBar].filter { !$0.isHidden }.map(\.frame)
+                for bar in obstacles where CGRect(origin: origin, size: pillSz).intersects(bar.insetBy(dx: -6, dy: -6)) {
+                    let below = bar.maxY + 8
+                    let above = bar.minY - pillSz.height - 8
+                    origin.y = above >= vis.minY + 8 ? above : min(vis.maxY - pillSz.height - 8, below)
+                }
+                dimPill.update(text: txt, origin: origin)
             } else {
                 dimPill.isHidden = true
             }
@@ -354,14 +372,20 @@ final class OverlayView: NSView, NSTextViewDelegate {
 
     private func updateCursor(at loc: CGPoint) {
         let next = cursor(at: loc)
-        if lastCursor !== next {
+        let wantHidden = (next === Self.blankCursor)
+        setSystemCursorHidden(wantHidden)
+        if wantHidden {
+            // Re-assert blank cursor on moves so foreground apps cannot flash their cursor over our overlay
+            lastCursor = next
+            next.set()
+        } else if lastCursor !== next {
             lastCursor = next
             next.set()
         }
     }
 
     private static let blankCursor: NSCursor = {
-        let img = NSImage(size: CGSize(width: 1, height: 1))
+        let img = NSImage(size: CGSize(width: 16, height: 16))
         return NSCursor(image: img, hotSpot: .zero)
     }()
 
@@ -869,7 +893,7 @@ private final class SelectionChromeView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(selection local: CGRect?, showKnobs: Bool) {
+    func update(selection local: CGRect?, showKnobs: Bool, rounded: Bool = false) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -881,10 +905,15 @@ private final class SelectionChromeView: NSView {
         }
         let accent = frameBlue.cgColor
         let box = local.insetBy(dx: -0.6, dy: -0.6)
+        let r: CGFloat = rounded ? 12 : 0
         outerBorder.isHidden = false
         outerBorder.frame = box
+        outerBorder.cornerRadius = r > 0 ? r + 0.6 : 0
+        outerBorder.cornerCurve = .continuous
         innerBorder.isHidden = false
         innerBorder.frame = local
+        innerBorder.cornerRadius = r
+        innerBorder.cornerCurve = .continuous
         innerBorder.borderColor = accent
         for (h, l) in zip(BoxHandle.allCases, knobLayers) {
             l.isHidden = !showKnobs
@@ -974,8 +1003,8 @@ private final class OverlayPillView: NSView {
     func update(text: String, origin: CGPoint) {
         let changed = text != self.text
         if changed {
-            self.text = text
             cachedSize = measure(text: text)
+            self.text = text
         }
         let nextFrame = CGRect(origin: origin, size: cachedSize)
         CATransaction.begin()

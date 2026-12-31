@@ -218,6 +218,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     }
 
     private func dismissOverlay(restore: Bool = true) {
+        if let mode = session?.mode { preferences.recordCaptureMode(mode) }
         captureWindows.compactMap { $0.contentView as? OverlayView }.forEach { $0.stopDisplayLink(); $0.hideRecordBar() }
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor); self.pointerMonitor = nil }
         if let localPointerMonitor { NSEvent.removeMonitor(localPointerMonitor); self.localPointerMonitor = nil }

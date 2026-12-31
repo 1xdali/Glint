@@ -26,8 +26,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private var monitor: Any?
     private(set) var recording: ShortcutAction?
 
-    static var appVersion: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.4" }
-    static var appBuild: String { (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "6" }
+    static var appVersion: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.2.5" }
+    static var appBuild: String { (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "7" }
 
     init(preferences: Preferences, permissionCheck: @escaping () -> Bool = CGPreflightScreenCaptureAccess) {
         self.preferences = preferences; self.permissionCheck = permissionCheck

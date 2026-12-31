@@ -240,15 +240,66 @@ enum MovieExport {
             if #available(macOS 15, *) { try await exp.export(to: url, as: .mp4) }
             else { exp.outputFileType = .mp4; exp.outputURL = url; await exp.export(); guard exp.status == .completed else { throw exp.error ?? CaptureError.output } }
         } else {
-            let secs = end - start, count = max(1, min(450, Int(ceil(secs * 12)))), delay = secs / Double(count)
-            guard let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, count, nil) else { throw CaptureError.output }
-            CGImageDestinationSetProperties(dst, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+            let secs = end - start, count = max(1, min(450, Int(ceil(secs * 12)))), stepDelay = secs / Double(count)
             let gen = AVAssetImageGenerator(asset: asset); gen.appliesPreferredTrackTransform = true; gen.maximumSize = CGSize(width: 960, height: 960)
             let tol = CMTime(seconds: 0.04, preferredTimescale: 600); gen.requestedTimeToleranceBefore = tol; gen.requestedTimeToleranceAfter = tol
-            let props = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: max(0.03, delay)]] as CFDictionary
-            for i in 0..<count { CGImageDestinationAddImage(dst, try await gen.image(at: CMTime(seconds: start + Double(i) * delay, preferredTimescale: 600)).image, props) }
+
+            // Lossless-quality GIF optimization (inspired by OhMyShot): coalesce consecutive still frames
+            // by extending the previous frame's delay instead of writing duplicate frames.
+            var frames: [(image: CGImage, delay: Double)] = []
+            var prevThumb: [UInt8]?
+            for i in 0..<count {
+                let img = try await gen.image(at: CMTime(seconds: start + Double(i) * stepDelay, preferredTimescale: 600)).image
+                let thumb = gifFrameFingerprint(img)
+                if let prev = prevThumb, let cur = thumb, isVisuallyIdentical(prev, cur), !frames.isEmpty {
+                    frames[frames.count - 1].delay += stepDelay
+                } else {
+                    frames.append((img, stepDelay))
+                    prevThumb = thumb
+                }
+            }
+            guard !frames.isEmpty,
+                  let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, frames.count, nil) else {
+                throw CaptureError.output
+            }
+            CGImageDestinationSetProperties(dst, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+            for frame in frames {
+                let d = max(0.03, frame.delay)
+                let props = [kCGImagePropertyGIFDictionary: [
+                    kCGImagePropertyGIFDelayTime: d,
+                    kCGImagePropertyGIFUnclampedDelayTime: d
+                ]] as CFDictionary
+                CGImageDestinationAddImage(dst, frame.image, props)
+            }
             guard CGImageDestinationFinalize(dst) else { throw CaptureError.output }
         }
+    }
+
+    private static func gifFrameFingerprint(_ image: CGImage) -> [UInt8]? {
+        let side = 48
+        guard let ctx = makeBitmap(width: side, height: side), let ptr = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        ctx.interpolationQuality = .low
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var out = [UInt8](); out.reserveCapacity(side * side * 3)
+        for y in 0..<side {
+            let row = y * ctx.bytesPerRow
+            for x in 0..<side {
+                let o = row + x * 4
+                out.append(ptr[o]); out.append(ptr[o + 1]); out.append(ptr[o + 2])
+            }
+        }
+        return out
+    }
+
+    private static func isVisuallyIdentical(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+        guard a.count == b.count, !a.isEmpty else { return false }
+        var total = 0
+        for i in 0..<a.count {
+            let d = abs(Int(a[i]) - Int(b[i]))
+            if d > 3 { return false }
+            total += d
+        }
+        return Double(total) / Double(a.count) <= 0.35
     }
 }
 

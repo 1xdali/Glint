@@ -11,7 +11,7 @@ Capture, annotate, and copy from a floating toolbar.</p>
 
 <p><code>macOS 14+</code> · <code>Apple Silicon &amp; Intel</code> · <code>Homebrew Cask</code></p>
 
-<p><a href="https://github.com/1xdali/Glint/releases/download/v0.2.4/Glint-0.2.4.dmg"><strong>↓ Download for Mac (.dmg)</strong></a> · <a href="https://github.com/1xdali/Glint/releases">All releases</a></p>
+<p><a href="https://github.com/1xdali/Glint/releases/download/v0.2.5/Glint-0.2.5.dmg"><strong>↓ Download for Mac (.dmg)</strong></a> · <a href="https://github.com/1xdali/Glint/releases">All releases</a></p>
 
 <img src="assets/capture.png" width="820" alt="Glint’s floating annotation toolbar beneath a screenshot selection with an arrow, a rectangle, and a numbered marker" />
 
@@ -19,7 +19,7 @@ Capture, annotate, and copy from a floating toolbar.</p>
 
 ## Install
 
-Open the [DMG](https://github.com/1xdali/Glint/releases/download/v0.2.4/Glint-0.2.4.dmg), drag **Glint** into Applications, and launch it from there. The current release is ad-hoc signed. If macOS blocks the first launch, see [Apple’s first-launch instructions](https://support.apple.com/en-us/102445).
+Open the [DMG](https://github.com/1xdali/Glint/releases/download/v0.2.5/Glint-0.2.5.dmg), drag **Glint** into Applications, and launch it from there. The current release is ad-hoc signed. If macOS blocks the first launch, see [Apple’s first-launch instructions](https://support.apple.com/en-us/102445).
 
 ### Homebrew
 

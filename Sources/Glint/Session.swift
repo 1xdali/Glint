@@ -1,6 +1,6 @@
 import AppKit
 
-enum CaptureMode: CaseIterable {
+enum CaptureMode: String, CaseIterable {
     case region, window, display, scroll, record, ocr
     var title: String {
         switch self {
@@ -82,18 +82,20 @@ final class CaptureSession {
     static let thicknessPresets: [CGFloat] = [1.5, 3.0, 6.0]
     static let textPointSizes: [CGFloat] = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 72]
 
-    init(screens: [ScreenFrame], windows: [WindowTarget] = [], pointer: CGPoint, markupPreferences: Preferences? = nil) {
+    init(screens: [ScreenFrame], windows: [WindowTarget] = [], pointer: CGPoint, markupPreferences: Preferences? = nil, now: Date = Date()) {
         self.screens = screens; self.windows = windows; self.markupPrefs = markupPreferences
         bounds = screens.reduce(.null) { $0.union($1.rect) }
         hoverPoint = pointer
         toolbarScreen = screens.firstIndex { $0.rect.contains(pointer) } ?? 0
         if let prefs = markupPreferences {
+            mode = prefs.recentCaptureMode(now: now)
             thickness = prefs.markupThickness
             textStyle = prefs.markupTextStyle
             textPointSize = prefs.markupTextPointSize
             for t in MarkTool.allCases {
                 if let c = prefs.markupColor(for: t) { ink[t] = c }
             }
+            if mode != .region { hover(at: pointer) }
         }
     }
 
@@ -365,6 +367,8 @@ final class CaptureSession {
     func activate(_ m: CaptureMode) {
         hintOverride = nil; marks.removeAll(); undoHistory.removeAll(); redoHistory.removeAll()
         selectedMarkIndex = nil; draft = nil; tool = nil; asset = nil; shelfOrigin = nil
-        mode = m; selection = nil; windowTarget = nil; pinnedWindow = false; hover(at: hoverPoint); onChange()
+        mode = m; selection = nil; windowTarget = nil; pinnedWindow = false
+        markupPrefs?.recordCaptureMode(m)
+        hover(at: hoverPoint); onChange()
     }
 }

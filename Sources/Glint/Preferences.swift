@@ -192,6 +192,21 @@ final class Preferences {
         return NSColor(srgbRed: arr[0], green: arr[1], blue: arr[2], alpha: arr[3])
     }
 
+    static let recentModeTimeout: TimeInterval = 3 * 60
+
+    func recentCaptureMode(now: Date = Date()) -> CaptureMode {
+        guard let raw = defaults.string(forKey: "recent-capture-mode"),
+              let mode = CaptureMode(rawValue: raw) else { return .region }
+        let ts = defaults.double(forKey: "recent-capture-mode-at")
+        guard ts > 0, now.timeIntervalSince1970 - ts <= Self.recentModeTimeout else { return .region }
+        return mode
+    }
+
+    func recordCaptureMode(_ mode: CaptureMode, at now: Date = Date()) {
+        defaults.set(mode.rawValue, forKey: "recent-capture-mode")
+        defaults.set(now.timeIntervalSince1970, forKey: "recent-capture-mode-at")
+    }
+
     func setMarkupColor(_ color: NSColor, for tool: MarkTool) {
         guard let c = color.usingColorSpace(.sRGB) else { return }
         defaults.set([Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), Double(c.alphaComponent)],

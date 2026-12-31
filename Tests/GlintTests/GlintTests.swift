@@ -389,7 +389,16 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     let gif = folder.appendingPathComponent("trim.gif")
     try await MovieExport.write(joined, from: 0.5, to: 1.5, as: .gif, at: gif)
     let frames = try #require(CGImageSourceCreateWithURL(gif as CFURL, nil))
-    #expect(CGImageSourceGetCount(frames) == 12)
+    let gifCount = CGImageSourceGetCount(frames)
+    #expect((1...12).contains(gifCount))
+    var totalDelay = 0.0
+    for i in 0..<gifCount {
+        let props = CGImageSourceCopyPropertiesAtIndex(frames, i, nil) as? [CFString: Any]
+        let gifDict = props?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+        totalDelay += (gifDict?[kCGImagePropertyGIFUnclampedDelayTime] as? Double)
+            ?? (gifDict?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0
+    }
+    #expect(abs(totalDelay - 1.0) < 0.08)
 }
 
 @Test @MainActor func nativeMenuUsesTheRegisteredShortcutAndSystemItems() {
@@ -697,6 +706,71 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     #expect(avgStitch < 15.0)
     let thumb = try #require(stitcher.image(maxHeight: 420))
     #expect(thumb.height == 420)
+
+    // Verify zero dark seam lines on uniform-white regions across 15 fractional-height strips
+    let seamStitcher = ScrollStitcher()
+    for step in 0..<15 {
+        let surface = makeBitmap(width: 400, height: 300)!
+        surface.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        surface.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+        // Add a small patterned strip on the left so RowSignature aligns cleanly, leaving the right half pure white
+        for row in 0..<300 {
+            let v = CGFloat(((row + step * 73) * 53) & 255) / 255
+            surface.setFillColor(CGColor(srgbRed: v, green: v * 0.5, blue: 1 - v, alpha: 1))
+            surface.fill(CGRect(x: 40, y: 299 - row, width: 80, height: 1))
+        }
+        _ = seamStitcher.append(surface.makeImage()!)
+    }
+    let seamThumb = try #require(seamStitcher.image(maxHeight: 420))
+    let probe = makeBitmap(width: seamThumb.width, height: seamThumb.height)!
+    probe.draw(seamThumb, in: CGRect(x: 0, y: 0, width: seamThumb.width, height: seamThumb.height))
+    let bytes = probe.data!.assumingMemoryBound(to: UInt8.self)
+    let sampleX = seamThumb.width - 4
+    for y in 0..<seamThumb.height {
+        let o = y * probe.bytesPerRow + sampleX * 4
+        #expect(bytes[o] == 255 && bytes[o + 1] == 255 && bytes[o + 2] == 255)
+    }
+
+    // Verify mostly-white chat page aligns text cleanly without slicing, and reversing direction never duplicates
+    let chatDocH = 900
+    let chatDoc = makeBitmap(width: 360, height: chatDocH)!
+    chatDoc.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    chatDoc.fill(CGRect(x: 0, y: 0, width: 360, height: chatDocH))
+    // Sparse dark "text lines" on white background (80% white, unique widths/positions)
+    for idx in 0..<18 {
+        let y = chatDocH - 30 - idx * 48
+        chatDoc.setFillColor(CGColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 1))
+        chatDoc.fill(CGRect(x: 36 + (idx % 3) * 24, y: y, width: 120 + (idx * 37) % 140, height: 10))
+    }
+    let fullChat = chatDoc.makeImage()!
+    let chatStitcher = ScrollStitcher()
+    let f0 = fullChat.cropping(to: CGRect(x: 0, y: 0, width: 360, height: 320))!
+    let f1 = fullChat.cropping(to: CGRect(x: 0, y: 120, width: 360, height: 320))!
+    let f2 = fullChat.cropping(to: CGRect(x: 0, y: 260, width: 360, height: 320))!
+    #expect(chatStitcher.append(f0) == .first)
+    #expect(chatStitcher.append(f1) == .added(120))
+    #expect(chatStitcher.append(f2) == .added(260))
+    // Reversing back up to f1 must NOT insert duplicate strips in reverse order
+    #expect(chatStitcher.append(f1) == .unchanged)
+    let f3 = fullChat.cropping(to: CGRect(x: 0, y: 380, width: 360, height: 320))!
+    #expect(chatStitcher.append(f3) == .added(380))
+    let chatOut = try #require(chatStitcher.image())
+    #expect(chatOut.height == 700)
+
+    // Verify sticky-header detection: fixed 40px dark header at top is kept once and never duplicated mid-page
+    let stickyStitcher = ScrollStitcher()
+    for step in 0..<4 {
+        let baseImg = bitmap(width: 320, height: 300, offset: step * 80)
+        let surface = makeBitmap(width: 320, height: 300)!
+        surface.draw(baseImg, in: CGRect(x: 0, y: 0, width: 320, height: 300))
+        // Fixed 40px dark header at top (CG y = 260..300 -> top-down rows 0..<40)
+        surface.setFillColor(CGColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 1))
+        surface.fill(CGRect(x: 0, y: 260, width: 320, height: 40))
+        let res = stickyStitcher.append(surface.makeImage()!)
+        if step == 0 { #expect(res == .first) } else { #expect(res == .added(step * 80)) }
+    }
+    let stickyOut = try #require(stickyStitcher.image())
+    #expect(stickyOut.height == 300 + 3 * 80)
 }
 
 @Test func shottrNudgeDuplicateSpaceDragAndOCRHelpers() {
@@ -765,4 +839,29 @@ private func bitmap(width: Int, height: Int, offset: Int = 0) -> CGImage {
     let expectedGreen = NSColor.systemGreen.usingColorSpace(.sRGB)
     #expect(savedArrow != nil && expectedGreen != nil)
     #expect(abs((savedArrow?.greenComponent ?? 0) - (expectedGreen?.greenComponent ?? 1)) < 0.02)
+}
+
+@Test func recentCaptureModePersistsWithinWindowAndResetsAfterExpiry() {
+    let suite = "org.glint.test.recentmode.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let prefs = Preferences(defaults)
+
+    let rect = CGRect(x: 0, y: 0, width: 400, height: 300)
+    let frame = ScreenFrame(rect: rect, image: bitmap(width: 400, height: 300))
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    // Default is .region
+    #expect(prefs.recentCaptureMode(now: t0) == .region)
+
+    // Selecting .scroll persists within 5 minutes
+    prefs.recordCaptureMode(.scroll, at: t0)
+    let withinWindow = CaptureSession(screens: [frame], pointer: .zero, markupPreferences: prefs,
+                                      now: t0.addingTimeInterval(Preferences.recentModeTimeout - 10))
+    #expect(withinWindow.mode == .scroll)
+
+    // Past the timeout window, automatically resets back to .region
+    let expired = CaptureSession(screens: [frame], pointer: .zero, markupPreferences: prefs,
+                                 now: t0.addingTimeInterval(Preferences.recentModeTimeout + 1))
+    #expect(expired.mode == .region)
 }
