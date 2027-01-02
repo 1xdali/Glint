@@ -590,7 +590,7 @@ final class MovieReview: NSObject, NSWindowDelegate {
             let p = NSSavePanel(); p.allowedContentTypes = [format.type]; p.nameFieldStringValue = stem + "." + format.ext
             guard p.runModal() == .OK, let u = p.url else { return }; dir = u.deletingLastPathComponent(); name = u.deletingPathExtension().lastPathComponent
         }
-        exporting = true; save.isEnabled = false; copy.isEnabled = false; status.stringValue = "正在导出…"
+        exporting = true; save.isEnabled = false; copy.isEnabled = false; status.stringValue = t("正在导出…", "Exporting…")
         let tmp = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(format.ext), s = trimBar.start, e = trimBar.end
         Task {
             defer { try? FileManager.default.removeItem(at: tmp); exporting = false; save.isEnabled = true; copy.isEnabled = true }
@@ -602,7 +602,7 @@ final class MovieReview: NSObject, NSWindowDelegate {
                     if format == .gif, let data = try? Data(contentsOf: out) { guard b.setData(data, forType: .init(UTType.gif.identifier)) else { throw CaptureError.output }; try? FileManager.default.removeItem(at: out) }
                     else { guard b.writeObjects([out as NSURL]) else { throw CaptureError.output }; clipboardFile = out }
                 }
-                status.stringValue = toClipboard ? "已复制到剪贴板" : "已保存 \(out.lastPathComponent)"
+                status.stringValue = toClipboard ? t("已复制到剪贴板", "Copied to clipboard") : t("已保存 \(out.lastPathComponent)", "Saved \(out.lastPathComponent)")
             } catch { status.stringValue = error.localizedDescription; status.toolTip = error.localizedDescription }
         }
     }

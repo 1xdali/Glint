@@ -148,8 +148,8 @@ final class OverlayView: NSView, NSTextViewDelegate {
         addSubview(selectionChromeView)
         addSubview(guidesView)
         addSubview(dimPill)
-        addSubview(hintPill)
         addSubview(shelf); addSubview(markup); addSubview(optionsBar); recordBar.isHidden = true; addSubview(recordBar)
+        addSubview(hintPill)
         tooltipView.isHidden = true; addSubview(tooltipView)
 
         optionsBar.onStyleChange = { [weak self] in self?.syncLiveTextStyle() }
@@ -298,10 +298,11 @@ final class OverlayView: NSView, NSTextViewDelegate {
 
             if session.gesture == nil && (output == nil || session.hintOverride != nil || (session.mode == .record && session.validSelection == nil)) {
                 let bar = session.editing ? markup.frame : shelf.frame
+                let anchor = (session.editing && !optionsBar.isHidden) ? bar.union(optionsBar.frame) : bar
                 let txt = session.hintOverride ?? (session.mode.hint + t("  ·  Esc 取消", "  ·  Esc to cancel"))
                 let sz = hintPill.measure(text: txt)
                 let origin = CGPoint(x: max(8, min(bar.midX - sz.width / 2, bounds.width - sz.width - 8)),
-                                     y: bar.minY > 36 ? bar.minY - 32 : bar.maxY + 8)
+                                     y: anchor.minY > 36 ? anchor.minY - 32 : anchor.maxY + 8)
                 hintPill.update(text: txt, origin: origin)
             } else {
                 hintPill.isHidden = true

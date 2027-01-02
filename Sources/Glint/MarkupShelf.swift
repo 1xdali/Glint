@@ -95,16 +95,17 @@ final class MarkupShelf: NSView {
         shell.addSubview(b); items.append((b, x, 28)); return b
     }
     private func divide(_ x: CGFloat) { let l = HairlineView(); shell.addSubview(l); groups.append((l, x)) }
-    @objc private func pick(_ s: NSButton) { session.use(MarkTool.allCases[s.tag]) }
-    @objc private func undo() { session.undo() }
-    @objc private func redo() { session.redo() }
-    @objc private func pin() { session.onPin() }
-    @objc private func ocr() { session.onRecognize() }
-    @objc private func scrollCap() { session.onScroll() }
-    @objc private func save() { session.onCommit(true) }
-    @objc private func cancel() { session.onCancel() }
-    @objc private func copyImg() { session.onCommit(false) }
-    @objc private func record() { session.onRecord(recordBtn) }
+    private func commitInlineText() { (superview as? OverlayView)?.finishText(commit: true) }
+    @objc private func pick(_ s: NSButton) { commitInlineText(); session.use(MarkTool.allCases[s.tag]) }
+    @objc private func undo() { commitInlineText(); session.undo() }
+    @objc private func redo() { commitInlineText(); session.redo() }
+    @objc private func pin() { commitInlineText(); session.onPin() }
+    @objc private func ocr() { commitInlineText(); session.onRecognize() }
+    @objc private func scrollCap() { commitInlineText(); session.onScroll() }
+    @objc private func save() { commitInlineText(); session.onCommit(true) }
+    @objc private func cancel() { (superview as? OverlayView)?.finishText(commit: false); session.onCancel() }
+    @objc private func copyImg() { commitInlineText(); session.onCommit(false) }
+    @objc private func record() { commitInlineText(); session.onRecord(recordBtn) }
 }
 
 final class MarkupOptionsBar: NSView {

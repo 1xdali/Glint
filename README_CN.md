@@ -11,7 +11,7 @@
 
 <p><code>macOS 14+</code> · <code>Apple Silicon 与 Intel</code> · <code>Homebrew Cask</code></p>
 
-<p><a href="https://github.com/1xdali/Glint/releases/download/v0.2.8/Glint-0.2.8.dmg"><strong>↓ 下载 Mac 版（.dmg）</strong></a> · <a href="https://github.com/1xdali/Glint/releases">所有版本</a></p>
+<p><a href="https://github.com/1xdali/Glint/releases/download/v0.2.9/Glint-0.2.9.dmg"><strong>↓ 下载 Mac 版（.dmg）</strong></a> · <a href="https://github.com/1xdali/Glint/releases">所有版本</a></p>
 
 <img src="assets/capture.png" width="820" alt="Glint 在截图选区下方显示浮动标注工具栏，选区内有箭头、矩形和序号" />
 
@@ -19,7 +19,9 @@
 
 ## 安装
 
-打开 [DMG 安装包](https://github.com/1xdali/Glint/releases/download/v0.2.8/Glint-0.2.8.dmg)，把 **Glint** 拖入「应用程序」后打开。当前版本采用临时签名。如果首次启动被 macOS 拦截，可参考 [Apple 的首次打开说明](https://support.apple.com/zh-cn/102445)。
+1. 打开 [DMG 安装包](https://github.com/1xdali/Glint/releases/download/v0.2.9/Glint-0.2.9.dmg)，把 **Glint** 拖入「应用程序」，再从「应用程序」打开。
+2. **如果 macOS 提示无法验证开发者**，确认安装包来自本仓库的 GitHub Releases，然后前往「系统设置 → 隐私与安全性」，向下滚动，找到 Glint 并点按「仍要打开」。按系统提示确认后，就能在菜单栏找到 Glint。 [Apple 的首次打开说明](https://support.apple.com/zh-cn/102445)
+3. **试一次截图。** 点击菜单栏的 Glint 图标，选择「截图」，按系统提示授予屏幕录制权限。若提示重新打开，请按系统提示重新启动 Glint。
 
 ### Homebrew
 
@@ -31,7 +33,7 @@ brew install --cask glint
 
 升级用 `brew upgrade --cask glint`，卸载用 `brew uninstall --cask glint`。
 
-首次截图时，在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中允许 Glint。若系统提示重新打开，退出后再启动即可。
+Homebrew 下载的是同一个 DMG。安装完成后，如果 macOS 拦截首次打开，按上面的第 2 步操作。
 
 ## 你可以用 Glint 做什么
 

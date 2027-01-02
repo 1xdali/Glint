@@ -197,12 +197,12 @@ final class ToastHUD {
     private let panel: NSPanel
     private var dismissTask: Task<Void, Never>?
 
-    init(message: String) {
+    init(message: String, isError: Bool = false) {
         let w = ceil((message as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width) + 46
         let vis = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         panel = makeFloatingPanel(rect: CGRect(x: vis.midX - w / 2, y: vis.minY + 64, width: w, height: 36), level: .statusBar, ignoresMouse: true)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = ToastPillView(message: message, size: CGSize(width: w, height: 36))
+        panel.contentView = ToastPillView(message: message, isError: isError, size: CGSize(width: w, height: 36))
     }
 
     func show() {
@@ -219,16 +219,23 @@ final class ToastHUD {
 
 private final class ToastPillView: NSView {
     let message: String
+    let isError: Bool
     override var isFlipped: Bool { true }
-    init(message: String, size: CGSize) { self.message = message; super.init(frame: CGRect(origin: .zero, size: size)) }
+    init(message: String, isError: Bool, size: CGSize) {
+        self.message = message; self.isError = isError
+        super.init(frame: CGRect(origin: .zero, size: size))
+    }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
         let s = rounded(bounds.insetBy(dx: 0.5, dy: 0.5), bounds.height / 2)
         NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 0.90).setFill(); s.fill()
         NSColor.white.withAlphaComponent(0.16).setStroke(); s.lineWidth = 1; s.stroke()
-        if let ck = symbol("checkmark.circle.fill", "", size: 14, weight: .semibold) {
+        let iconName = isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill"
+        let iconColor = isError ? NSColor(srgbRed: 0.96, green: 0.38, blue: 0.40, alpha: 1)
+                                : NSColor(srgbRed: 0.24, green: 0.84, blue: 0.52, alpha: 1)
+        if let ck = symbol(iconName, "", size: 14, weight: .semibold) {
             drawTinted(ck, in: CGRect(x: 13, y: (bounds.height - ck.size.height) / 2, width: ck.size.width, height: ck.size.height),
-                       color: NSColor(srgbRed: 0.24, green: 0.84, blue: 0.52, alpha: 1))
+                       color: iconColor)
         }
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white.withAlphaComponent(0.96)]
         let sz = (message as NSString).size(withAttributes: attrs)

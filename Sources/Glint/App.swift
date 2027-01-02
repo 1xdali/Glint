@@ -134,20 +134,35 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         }
         capture.onAcquire = { [weak self, weak capture] in if let self, let capture { self.commit(capture, save: false, displays: displays, transform: transform, content: content) } }
         capture.onPin = { [weak self, weak capture] in
-            guard let self, let capture, let img = self.render(capture) else { return }
+            guard let self, let capture else { return }
+            self.commitActiveText(in: capture)
+            guard let img = self.render(capture) else { return }
             self.dismissOverlay(); self.pin(img)
         }
         capture.onRecognize = { [weak self, weak capture] in
-            guard let self, let capture, let img = self.render(capture), !self.busy else { return }
+            guard let self, let capture, !self.busy else { return }
+            self.commitActiveText(in: capture)
+            guard let img = self.render(capture) else { return }
             self.busy = true
+            if self.captureWindows.indices.contains(capture.toolbarScreen) {
+                (self.captureWindows[capture.toolbarScreen].contentView as? OverlayView)?.hideTooltip()
+            }
+            capture.hintOverride = t("正在识别文字…", "Recognizing text…")
+            capture.onChange()
             Task {
                 defer { self.busy = false }
                 do {
-                    let text = try await TextRecognition.read(img); guard self.session === capture else { return }
-                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
-                    capture.hintOverride = t("已复制识别文字", "Text copied")
-                } catch { capture.hintOverride = error.localizedDescription }
-                capture.onChange()
+                    let text = try await TextRecognition.read(img)
+                    guard self.session === capture else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    self.dismissOverlay()
+                    self.showToast(t("已复制识别文字", "Text copied"))
+                } catch {
+                    guard self.session === capture else { return }
+                    capture.hintOverride = error.localizedDescription
+                    capture.onChange()
+                }
             }
         }
         capture.onScroll = { [weak self, weak capture] in
@@ -232,8 +247,16 @@ final class GlintApp: NSObject, NSApplicationDelegate {
     }
     private func restoreSettings() { if wasSettingsVisible, settings?.window.isVisible == true { settings?.window.orderFront(nil) } }
 
+    private func commitActiveText(in capture: CaptureSession) {
+        if captureWindows.indices.contains(capture.toolbarScreen) {
+            (captureWindows[capture.toolbarScreen].contentView as? OverlayView)?.finishText(commit: true)
+        }
+    }
+
     private func commit(_ capture: CaptureSession, save: Bool, displays: [DisplayInfo], transform: DesktopTransform, content: SCShareableContent) {
-        guard !busy, let rect = capture.outputRect, !rect.isEmpty else { return }
+        guard !busy else { return }
+        commitActiveText(in: capture)
+        guard let rect = capture.outputRect, !rect.isEmpty else { return }
         if !capture.editing && save && (capture.mode == .ocr || capture.mode == .scroll || capture.mode == .record) { return }
         if !capture.editing && capture.mode == .record {
             if #available(macOS 15, *), let v = captureWindows[capture.toolbarScreen].contentView as? OverlayView {
@@ -265,6 +288,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                 if mode == .ocr {
                     let doc = try await TextRecognition.analyze(output)
                     let res = OCRWindow(image: output, document: doc)
+                    res.onCopied = { [weak self] in self?.showToast(t("已复制识别文字", "Text copied")) }
                     restoreSettings(); ocr = res; NSApp.activate(ignoringOtherApps: true); res.window.makeKeyAndOrderFront(nil)
                 } else {
                     let written = try await publishAsync(output, save: save)
@@ -330,7 +354,7 @@ final class GlintApp: NSObject, NSApplicationDelegate {
                                       NSPasteboard.general.setString(text, forType: .string)
                                       self.showToast(t("已复制识别文字", "Text copied"))
                                   } catch {
-                                      self.showToast(error.localizedDescription)
+                                      self.showToast(error.localizedDescription, isError: true)
                                   }
                               }
                           })
@@ -481,7 +505,12 @@ final class GlintApp: NSObject, NSApplicationDelegate {
         return true
     }
 
-    private func showToast(_ msg: String) { toast?.dismiss(); let h = ToastHUD(message: msg); h.show(); toast = h }
+    private func showToast(_ msg: String, isError: Bool = false) {
+        toast?.dismiss()
+        let h = ToastHUD(message: msg, isError: isError)
+        h.show()
+        toast = h
+    }
     private func showPermission() {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert(); a.messageText = "允许 Glint 截图"

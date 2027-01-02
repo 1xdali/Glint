@@ -965,6 +965,7 @@ final class OCRWindow: NSObject, NSTextViewDelegate {
     private var previewEditedManually = false
     private var textEditedManually = false
     private let detectedURL: URL?
+    var onCopied: () -> Void = {}
 
     var currentText: String {
         if showingVisual {
@@ -1171,7 +1172,7 @@ final class OCRWindow: NSObject, NSTextViewDelegate {
         textMetaLabel.autoresizingMask = [.maxXMargin, .maxYMargin]
         textSheet.addSubview(textMetaLabel)
 
-        joinButton.frame = CGRect(x: bodyFrame.width - 14 - 88, y: 5, width: 88, height: 24)
+        joinButton.frame = CGRect(x: alignedBody.width - 14 - 88, y: 5, width: 88, height: 24)
         joinButton.autoresizingMask = [.minXMargin, .maxYMargin]
         textSheet.addSubview(joinButton)
 
@@ -1186,7 +1187,7 @@ final class OCRWindow: NSObject, NSTextViewDelegate {
         textView.setAccessibilityLabel(t("识别结果", "Recognized text"))
         setStyledText(value, in: textView, fontSize: 13.5)
         scroll.drawsBackground = false; scroll.borderType = .noBorder
-        scroll.frame = CGRect(x: 4, y: drawerHeaderH + 2, width: bodyFrame.width - 8, height: bodyFrame.height - drawerHeaderH - 6)
+        scroll.frame = CGRect(x: 4, y: drawerHeaderH + 2, width: alignedBody.width - 8, height: alignedBody.height - drawerHeaderH - 6)
         scroll.autoresizingMask = [.width, .height]
         textSheet.addSubview(scroll)
 
@@ -1351,6 +1352,9 @@ final class OCRWindow: NSObject, NSTextViewDelegate {
 
     @objc private func copyText() {
         NSPasteboard.general.clearContents()
-        if NSPasteboard.general.setString(currentText, forType: .string) { window.close() }
+        if NSPasteboard.general.setString(currentText, forType: .string) {
+            window.close()
+            onCopied()
+        }
     }
 }

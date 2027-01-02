@@ -879,6 +879,19 @@ private final class CaptureModeOrderStripView: NSView {
         tray.stroke()
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            if pushedClosedHand { NSCursor.pop(); pushedClosedHand = false }
+            if let m = draggedMode, let chip = chips[m] {
+                chip.dragging = false
+                chip.layer?.zPosition = 0
+                chip.layer?.shadowOpacity = 0
+            }
+            draggedMode = nil
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         guard let hitMode = modes.first(where: { chips[$0]?.frame.contains(p) == true }),

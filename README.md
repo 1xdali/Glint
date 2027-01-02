@@ -11,7 +11,7 @@ Capture, annotate, and copy from a floating toolbar.</p>
 
 <p><code>macOS 14+</code> · <code>Apple Silicon &amp; Intel</code> · <code>Homebrew Cask</code></p>
 
-<p><a href="https://github.com/1xdali/Glint/releases/download/v0.2.8/Glint-0.2.8.dmg"><strong>↓ Download for Mac (.dmg)</strong></a> · <a href="https://github.com/1xdali/Glint/releases">All releases</a></p>
+<p><a href="https://github.com/1xdali/Glint/releases/download/v0.2.9/Glint-0.2.9.dmg"><strong>↓ Download for Mac (.dmg)</strong></a> · <a href="https://github.com/1xdali/Glint/releases">All releases</a></p>
 
 <img src="assets/capture.png" width="820" alt="Glint’s floating annotation toolbar beneath a screenshot selection with an arrow, a rectangle, and a numbered marker" />
 
@@ -19,7 +19,9 @@ Capture, annotate, and copy from a floating toolbar.</p>
 
 ## Install
 
-Open the [DMG](https://github.com/1xdali/Glint/releases/download/v0.2.8/Glint-0.2.8.dmg), drag **Glint** into Applications, and launch it from there. The current release is ad-hoc signed. If macOS blocks the first launch, see [Apple’s first-launch instructions](https://support.apple.com/en-us/102445).
+1. Open the [DMG](https://github.com/1xdali/Glint/releases/download/v0.2.9/Glint-0.2.9.dmg), drag **Glint** into Applications, and launch it from there.
+2. **If macOS says it can’t verify the developer**, confirm you downloaded Glint from this repository’s GitHub Releases. Open **System Settings → Privacy & Security**, scroll down to Glint, and click **Open Anyway**. Follow the confirmation prompt, then look for Glint in the menu bar. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
+3. **Try a screenshot.** Click the Glint icon in the menu bar, choose **Capture**, and follow the prompt to grant screen recording access. Reopen Glint if macOS asks you to.
 
 ### Homebrew
 
@@ -31,7 +33,7 @@ brew install --cask glint
 
 Use `brew upgrade --cask glint` to update or `brew uninstall --cask glint` to remove it.
 
-On your first capture, grant Glint screen recording access in **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen Glint if macOS asks you to.
+Homebrew downloads the same DMG. If macOS blocks the first launch after installation, follow step 2 above.
 
 ## What you can do
 
